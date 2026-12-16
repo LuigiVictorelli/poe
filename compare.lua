@@ -51,6 +51,7 @@ local keys = {
     "TotalDPS", "CombinedDPS", "FullDPS", "Life", "EnergyShield", "TotalEHP",
     "FireResist", "ColdResist", "LightningResist", "ChaosResist",
     "MissingFireResist", "MissingColdResist", "MissingLightningResist",
+    "ManaRegenRecovery", "ManaPerSecondCost",
 }
 local function snapshot(output)
     local stats = {}
@@ -119,6 +120,7 @@ end
 return json.encode({
     item = item.name,
     skill = effect.grantedEffect.name,
+    ascendancy = build.spec.curAscendClassName,
     comparisons = comparisons,
     tooltip = lines,
     warnings = warnings,

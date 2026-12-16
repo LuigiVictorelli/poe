@@ -4,12 +4,14 @@ import argparse
 import base64
 import ctypes
 import json
+import math
 import os
 import sys
 import xml.etree.ElementTree as ET
 import zlib
 from contextlib import chdir
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent
 ELEMENTS = ("FireResist", "ColdResist", "LightningResist")
@@ -21,6 +23,15 @@ DPS = {
     "CombinedDPS": "Combined DPS",
     "TotalDPS": "Hit DPS",
 }
+ROWS = [
+    *((key, label, 1) for key, label in DPS.items()),
+    ("TotalEHP", "Effective Hit Pool", 0),
+    ("Life", "Life", 0),
+    ("EnergyShield", "Energy shield", 0),
+    ("ManaRegenRecovery", "Mana regen/s", 1),
+    ("ManaPerSecondCost", "Mana cost/s", 3),
+    *((key, key.removesuffix("Resist") + " resistance", 0) for key in RESISTS),
+]
 
 
 def read_build(path):
@@ -85,66 +96,123 @@ def run_pob(xml, item, *, script=ROOT / "compare.lua"):
             lua.lua_close(state)
 
 
+def available(before, after, key):
+    return all(stats.get(key) is not None and math.isfinite(stats[key]) for stats in (before, after))
+
+
 def dps_key(before, after):
-    return next((key for key in DPS if key in before and key in after), None)
+    return next((key for key in DPS if available(before, after, key)), None)
 
 
-def verdict(before, after):
-    def capped(stats):
-        return {key for key in ELEMENTS if stats["Missing" + key] == 0}
+class Factor(NamedTuple):
+    change: float = 0
+    reason: str = ""
 
-    old, new = capped(before), capped(after)
-    if old != new:
-        lost = [key.removesuffix("Resist") for key in ELEMENTS if key in old - new]
-        gained = [key.removesuffix("Resist") for key in ELEMENTS if key in new - old]
-        reasons = []
-        if lost:
-            reasons.append("Below the resistance cap for " + ", ".join(lost))
-        if gained:
-            reasons.append("Reached the resistance cap for " + ", ".join(gained))
-        return ("downgrade" if lost else "upgrade"), ". ".join(reasons)
 
+def relative_change(start, end):
+    if abs(end - start) <= 0.001:
+        return 0
+    return (end - start) / max(abs(start), abs(end))
+
+
+def stat_change(start, end, label, places=0):
+    change = relative_change(start, end)
+    if not change:
+        return Factor()
+    reason = f"{end - start:+,.{places}f} {label}"
+    if start and end:
+        reason += f" ({end / start - 1:+.1%})"
+    return Factor(change, reason)
+
+
+def hit_pool(before, after):
+    if available(before, after, "TotalEHP"):
+        return stat_change(before["TotalEHP"], after["TotalEHP"], "Effective Hit Pool")
+    if available(before, after, "Life") and available(before, after, "EnergyShield"):
+        old, new = (s["Life"] + s["EnergyShield"] for s in (before, after))
+        change = relative_change(old, new)
+        if change:
+            return Factor(change, "Life + ES increased" if change > 0 else "Life + ES decreased")
+    return Factor()
+
+
+def resistance_gaps(before, after):
+    keys = ["Missing" + k for k in ELEMENTS if available(before, after, "Missing" + k)]
+    changes = {k: k.removeprefix("Missing").removesuffix("Resist") for k in keys if before[k] != after[k]}
+    if not changes:
+        return Factor()
+
+    def rms_gap(stats):
+        return math.sqrt(sum(stats[k] ** 2 for k in keys) / len(keys)) / 100
+
+    change = rms_gap(before) - rms_gap(after)
+    if len(changes) == 1:
+        (key, element), = changes.items()
+        if before[key] == 0:
+            return Factor(change, "Below the resistance cap for " + element)
+        if after[key] == 0:
+            return Factor(change, "Reached the resistance cap for " + element)
+    details = [f"{name} {before[k]:g}% to {after[k]:g}%" for k, name in changes.items()]
+    return Factor(change, "Resistance shortfalls: " + ", ".join(details))
+
+
+def mana_coverage(stats):
+    cost, regen = stats.get("ManaPerSecondCost"), stats.get("ManaRegenRecovery")
+    if cost is not None and cost > 0 and regen is not None:
+        return regen >= cost
+
+
+def rank(before, after, profile):
     key = dps_key(before, after)
-    for stat in (key, "TotalEHP"):
-        if before.get(stat) is None or after.get(stat) is None:
-            continue
-        start, end = before[stat], after[stat]
-        if abs(end - start) <= 0.001:
-            continue
-        if stat == "TotalEHP":
-            change = f"{end - start:+,.0f} Effective Hit Pool"
-        else:
-            change = f"{end - start:+,.1f} {DPS[stat]}"
-        if start and end:
-            change += f" ({end / start - 1:+.1%})"
-        return ("upgrade" if end > start else "downgrade"), change
+    damage = stat_change(before[key], after[key], DPS[key], 1) if key else Factor()
+    pool = hit_pool(before, after)
+    gaps = resistance_gaps(before, after)
+    # EHP already reflects resistances. Count the strongest gain and loss once each.
+    defence = min(0, pool.change, gaps.change) + max(0, pool.change, gaps.change)
+    score = damage.change + defence
+    factors = [f.reason for f in (damage, pool, gaps) if f.reason]
+    if profile == "Stormweaver":
+        old, new = mana_coverage(before), mana_coverage(after)
+        if old is not None and new is not None and old != new:
+            coverage = "now covers" if new else "no longer covers"
+            reason = f"Stormweaver mana regen {coverage} the selected skill's mana cost per second"
+            return dict(dps_key=key, verdict="upgrade" if new else "downgrade",
+                        reason=reason, factors=[reason, *factors])
 
-    for name, keys in [("Life + ES", ("Life", "EnergyShield")), ("Total resistances", RESISTS)]:
-        diff = sum(after[k] - before[k] for k in keys)
-        if diff > 0.001:
-            return "upgrade", f"{name} increased"
-        if diff < -0.001:
-            return "downgrade", f"{name} decreased"
-    return "unchanged", "No change in the ranked totals"
+    if math.isclose(score, 0, abs_tol=1e-12):
+        decision = "unchanged"
+        reason = "Ranked changes balance out" if factors else "No change in the ranked totals"
+    else:
+        decision = "upgrade" if score > 0 else "downgrade"
+        if abs(damage.change) > abs(defence):
+            reason = damage.reason
+        else:
+            reason = pool.reason if pool.change * defence > 0 else gaps.reason
+    return dict(dps_key=key, verdict=decision, reason=reason, factors=factors)
+
+
+def verdict(before, after, profile="generic"):
+    result = rank(before, after, profile)
+    return result["verdict"], result["reason"]
 
 
 def show(result, tooltip):
     print(f"{result['item']}  |  Selected skill: {result['skill']}")
+    print(f"Profile: {result['profile']}")
     for warning in result["warnings"]:
         print(f"Warning: {warning}")
     for swap in result["comparisons"]:
         before, after = swap["before"], swap["after"]
         print(f"\n{swap['slot']}  |  Replaces {swap['replaced'] or 'empty slot'}")
         print(f"{swap['verdict'].upper()}  |  {swap['reason']}")
+        for factor in swap["factors"]:
+            if factor != swap["reason"]:
+                print(f"  {factor}")
         print(f"{'Stat':<21} {'Before':>13} {'After':>13} {'Change':>13}")
-        rows = {k: name for k, name in DPS.items() if k in before and k in after}
-        if before.get("TotalEHP") is not None and after.get("TotalEHP") is not None:
-            rows["TotalEHP"] = "Effective Hit Pool"
-        rows.update(Life="Life", EnergyShield="Energy shield")
-        rows.update({k: k.removesuffix("Resist") + " resistance" for k in RESISTS})
-        for key, label in rows.items():
+        for key, label, places in ROWS:
+            if not available(before, after, key):
+                continue
             old, new = before[key], after[key]
-            places = 1 if key in DPS else 0
             unit = "%" if key in RESISTS else ""
             values = (f"{old:,.{places}f}{unit}", f"{new:,.{places}f}{unit}",
                       f"{new-old:+,.{places}f}{unit}")
@@ -166,9 +234,9 @@ def main():
     args = parser.parse_intermixed_args()
     try:
         result = run_pob(read_build(args.build), read_item(args.item))
+        result["profile"] = "Stormweaver" if result.get("ascendancy") == "Stormweaver" else "generic"
         for swap in result["comparisons"]:
-            swap["dps_key"] = dps_key(swap["before"], swap["after"])
-            swap["verdict"], swap["reason"] = verdict(swap["before"], swap["after"])
+            swap.update(rank(swap["before"], swap["after"], result["profile"]))
         if args.json:
             print(json.dumps(result, indent=2))
         else:
