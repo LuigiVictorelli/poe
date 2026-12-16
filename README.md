@@ -4,6 +4,36 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#install-the-engine-in-a-fresh-checkout) before the first comparison.
 
+## Check an item beside PoE2
+
+1. Save your equipped gear, selected skill and weapon set in Path of Building 2. Save again when your gear changes. The overlay reads that save for each comparison.
+2. For follow-ups, run `codex login status`. If needed, run `codex login` and sign in with ChatGPT.
+3. Start the overlay with your save path. Use windowed or borderless mode in PoE2. Move the panel clear of your inventory.
+
+   ```powershell
+   python overlay.py "C:\Builds\My build.xml"
+   ```
+
+4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**.
+5. To ask about the result, click the field below the verdict, type a question and press **Enter**. Click back into the game to compare the next item. Close the panel to stop capture.
+
+The overlay passes Ctrl+C through to the game. It reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and other clipboard owners. If you copy again before it reads, only the latest copy is available. On a missed or busy copy, release the keys and copy the item again.
+
+Comparisons run locally. The overlay never sends game input, reads game memory, changes game files or calls GGG services. It uses the [GGG overlay rules](https://www.pathofexile.com/developer/docs).
+
+**Ask Codex** sends the question, recent conversation and PoB2 results, including item names, stats and tooltip lines, to Codex CLI. The raw clipboard and build file stay local. The panel keeps up to 12 turns in memory. Each request uses `codex exec --ephemeral` with the existing ChatGPT login, `gpt-6.3-astra` and medium reasoning. No API key or T3 Code process is required. If Codex is unavailable, comparisons still work.
+
+### Replay the recorded belt copy
+
+Run these commands on a Windows desktop. Only the screenshot check needs Pillow.
+
+```powershell
+python -m pip install "Pillow>=12.1"
+python verify_overlay.py fixtures/stormweaver.xml --chat
+```
+
+The replay passes Ctrl+C, a repeat and the releases to the same keyboard callback as the live overlay. A test adapter supplies the foreground game, clipboard sequence and recorded belt text. The test never sends keys or touches the system clipboard. It runs the real engine and captures only the overlay window. Check `.audit/verdict.png` for **BETTER**, Onslaught Tether and +86 effective hit pool. The two Codex turns appear in `.audit/chat.png` and `.audit/follow-up.png`. Omit `--chat` for a local check.
+
 ## Compare your gear
 
 1. Save your build in Path of Building 2. Select the skill, weapon set and configuration you want to compare before saving.
