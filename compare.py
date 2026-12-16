@@ -166,8 +166,9 @@ def rank(before, after, profile):
     damage = stat_change(before[key], after[key], DPS[key], 1) if key else Factor()
     pool = hit_pool(before, after)
     gaps = resistance_gaps(before, after)
-    # EHP already reflects resistances. Count the strongest gain and loss once each.
-    defence = min(0, pool.change, gaps.change) + max(0, pool.change, gaps.change)
+    strongest_gain = max(0, pool.change, gaps.change)
+    strongest_loss = min(0, pool.change, gaps.change)
+    defence = strongest_gain + strongest_loss
     score = damage.change + defence
     factors = [f.reason for f in (damage, pool, gaps) if f.reason]
     if profile == "Stormweaver":
