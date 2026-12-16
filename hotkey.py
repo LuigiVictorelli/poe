@@ -1,8 +1,14 @@
-"""Observe physical Ctrl+C without consuming the game's shortcut."""
-
 import ctypes as c
 from ctypes import wintypes as w
 from time import monotonic
+
+WH_KEYBOARD_LL = 13
+CF_UNICODETEXT = 13
+WM_KEYDOWN = 0x100
+WM_KEYUP = 0x101
+WM_SYSKEYUP = 0x105
+LLKHF_INJECTED = 0x10
+LLKHF_LOWER_IL_INJECTED = 0x02
 
 
 class KeyEvent(c.Structure):
@@ -54,14 +60,15 @@ class Windows:
         try:
             if window_pid(user.GetClipboardOwner()) != pid or self.sequence() != sequence:
                 raise OSError("Clipboard changed outside PoE2")
-            handle = user.GetClipboardData(13)  # CF_UNICODETEXT
-            if not handle or not 0 < kernel.GlobalSize(handle) <= 131072:
+            handle = user.GetClipboardData(CF_UNICODETEXT)
+            size = kernel.GlobalSize(handle) if handle else 0
+            if not 0 < size <= 131072:
                 raise OSError("Expected item text")
             data = kernel.GlobalLock(handle)
             if not data:
                 raise OSError("Clipboard unavailable")
             try:
-                return c.wstring_at(data, kernel.GlobalSize(handle) // 2).partition("\0")[0]
+                return c.wstring_at(data, size // 2).partition("\0")[0]
             finally:
                 kernel.GlobalUnlock(handle)
         finally:
@@ -81,7 +88,7 @@ class CopyHook:
         self.callback = HookProc(self._event)
 
     def __enter__(self):
-        self.handle = user.SetWindowsHookExW(13, self.callback, kernel.GetModuleHandleW(None), 0)
+        self.handle = user.SetWindowsHookExW(WH_KEYBOARD_LL, self.callback, kernel.GetModuleHandleW(None), 0)
         if not self.handle:
             raise c.WinError(c.get_last_error())
         return self
@@ -92,24 +99,23 @@ class CopyHook:
     def _event(self, code, message, address):
         if code == 0:
             event = KeyEvent.from_address(address)
-            if not event.flags & 0x12:  # LLKHF_INJECTED or LLKHF_LOWER_IL_INJECTED
+            if not event.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED):
                 self._key(event.vk, message)
         return self.windows.forward(None, code, message, address)
 
     def _key(self, vk, message):
-        if message in (0x101, 0x105):  # WM_KEYUP, WM_SYSKEYUP
+        if message in (WM_KEYUP, WM_SYSKEYUP):
             self.down.discard(vk)
         elif vk in CTRL or vk in OTHER_MODIFIERS:
             self.down.add(vk)
         elif vk == C and C not in self.down:
             self.down.add(C)
-            if message == 0x100 and self.down & CTRL and not self.down & OTHER_MODIFIERS:
+            if message == WM_KEYDOWN and self.down & CTRL and not self.down & OTHER_MODIFIERS:
                 pid = self.windows.game()
                 if pid:
                     self.pending = monotonic() + 0.16, pid, self.windows.sequence()
 
     def take(self, now):
-        """The UI timer checks only memory until a press is due. Never retry a read."""
         if not self.pending or now < self.pending[0]:
             return None
         _, pid, previous = self.pending

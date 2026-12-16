@@ -1,8 +1,8 @@
 import ctypes
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from hotkey import CopyHook, KeyEvent
+from hotkey import CopyHook, KeyEvent, Windows
 
 
 class CopyTest(unittest.TestCase):
@@ -64,3 +64,23 @@ class CopyTest(unittest.TestCase):
                 self.hook.take(float("inf"))
             self.assertIsNone(self.hook.take(float("inf")))
         self.windows.read.assert_called_once()
+
+
+class ClipboardTest(unittest.TestCase):
+    @patch("hotkey.user")
+    @patch("hotkey.kernel")
+    def test_read_only_once_while_owned_by_game(self, kernel, user):
+        text = ctypes.create_unicode_buffer("Item Class: Belts\r\nRarity: Rare\0padding")
+        kernel.GlobalSize.return_value = ctypes.sizeof(text)
+        kernel.GlobalLock.return_value = ctypes.addressof(text)
+        windows = Windows()
+        windows.sequence = Mock(return_value=2)
+        with patch("hotkey.window_pid", return_value=42):
+            self.assertEqual(windows.read(42, 2), "Item Class: Belts\r\nRarity: Rare")
+            with self.assertRaises(OSError):
+                windows.read(19, 2)
+            with self.assertRaises(OSError):
+                windows.read(42, 1)
+        user.GetClipboardData.assert_called_once_with(13)
+        self.assertEqual(user.CloseClipboard.call_count, 3)
+        kernel.GlobalUnlock.assert_called_once()
