@@ -1,0 +1,35 @@
+name: Verify
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.check }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: CLI regression tests
+            command: python -m unittest -v
+          - check: Stormweaver tooltip parity
+            command: python verify.py fixtures/stormweaver.xml
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Fetch PoB2 v0.26.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: PathOfBuildingCommunity/PathOfBuilding-PoE2
+          ref: 3d6df1a6600976d50131baa5698e606f31e51db5
+          path: .pob
+          persist-credentials: false
+      - run: ${{ matrix.command }}
