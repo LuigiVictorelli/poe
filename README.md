@@ -42,9 +42,16 @@ The CLI and JSON warn when PoB2 changes quality, omits a copied rune line from i
 
 ## Reproduce the checks
 
+Every pull request runs both commands on Windows.
+
 ```powershell
 python -m unittest -v
+python verify.py fixtures/stormweaver.xml
 ```
+
+The [verify-poe skill](.agents/skills/verify-poe/SKILL.md) checks a level 34 Ember Fusillade Stormweaver. The public XML preserves the saved gear, skills, tree and configuration. It omits import history, item identifiers and tree view settings. Keep original saves in the ignored `builds/` folder.
+
+The sample Havoc Strap replaces Onslaught Tether. The CLI ranks the belt as an upgrade. A separate Lua state loads stock PoB2 without the comparison hook and checks the full tooltip. Expect +86 effective hit pool (+14.1%) and +36 life. The tradeoff includes 50 less mana.
 
 Open the same build in PoB2 v0.26.0 with the saved tree and default paste settings. Paste each item in **Items** and enable stat differences with **Ctrl+D** if necessary. Compare the lines for the same slot. PoB2 can adjust quality and copy augments on paste. Other versions and settings can give different numbers.
 

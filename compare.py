@@ -57,7 +57,7 @@ def read_item(path):
     return item.strip()
 
 
-def run_pob(xml, item):
+def run_pob(xml, item, *, script=ROOT / "compare.lua"):
     runtime = ROOT / ".pob" / "runtime"
     if not (runtime / "lua51.dll").is_file():
         raise ValueError("PoB2 runtime missing. Run setup first.")
@@ -70,7 +70,7 @@ def run_pob(xml, item):
             raise RuntimeError("Could not create a Lua state.")
         try:
             lua.luaL_openlibs(state)
-            status = lua.luaL_loadstring(state, (ROOT / "compare.lua").read_bytes())
+            status = lua.luaL_loadstring(state, script.read_bytes())
             if status == 0:
                 for value in (xml, item):
                     data = value.encode("utf-8")
