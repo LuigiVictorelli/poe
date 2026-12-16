@@ -72,6 +72,11 @@ local items = build.itemsTab
 items.showStatDifferences = true
 local attributes = { Str = "Strength", Dex = "Dexterity", Int = "Intelligence" }
 
+local function statsWithSlotEmpty(slotName)
+    local calculate = build.calcsTab:GetMiscCalculator()
+    return calculate({ repSlotName = slotName }, false, nil, true)
+end
+
 local function attributeShortfalls(env)
     local output, mods = env.player.output, env.modDB
     local deficits = {}
@@ -84,9 +89,7 @@ local function attributeShortfalls(env)
         local item, gem = source.sourceItem, source.sourceGem
         local stats = output
         if item and item == env.override.repItem and (source.Str > 0 or source.Dex > 0 or source.Int > 0) then
-            -- Neither item in the swapped slot can supply attributes to equip the candidate.
-            local calculate = build.calcsTab:GetMiscCalculator()
-            stats = calculate({ repSlotName = env.override.repSlotName }, false, nil, true)
+            stats = statsWithSlotEmpty(env.override.repSlotName)
         end
         local melee = useStrength and (item and item.base.weapon and env.data.weaponTypeInfo[item.base.type].melee
             or gem and gem.gemData.tags.melee)
@@ -164,21 +167,20 @@ local function unmetRequirements(env)
     return unmet
 end
 
--- Keep the exact environment behind each tooltip output, including its slot and per-source requirements.
 local calcs = build.calcsTab.calcs
 local perform = calcs.perform
-local environments = {}
+local envByOutput = {}
 function calcs.perform(env, ...)
     perform(env, ...)
     if env.override.repItem and env.override.repItem == items.displayItem then
-        environments[env.player.output] = env
+        envByOutput[env.player.output] = env
     end
 end
 
 local comparisons = {}
 local original = build.AddStatComparesToTooltip
 function build:AddStatComparesToTooltip(tooltip, before, after, header, ...)
-    local env = environments[after]
+    local env = envByOutput[after]
     if tooltip == items.displayItemTooltip and env then
         local slot = items.slots[env.override.repSlotName]
         local replaced = items.items[slot.selItemId]

@@ -16,7 +16,7 @@ Add `--json` to a piped or file comparison. Supply an XML save or an export file
 
 Preconditions: Use the Stormweaver save for the rings and the Lich export for the focus.
 
-- **Pipe.** Run `Get-Content -Raw fixtures/ring.txt | python compare.py $build --json`. Expect exit 0 and a warning that Sol Turn requires level 60. Check both downgrades by slot. Ring 1 loses 13 effective hit pool and Ring 2 loses 12.
+- **Pipe.** Run `Get-Content -Raw fixtures/ring.txt | python compare.py $build --json`. Expect exit 0 and a warning that Sol Turn requires level 60. Both slots must report `unusable` with the level requirement. Ring 1 loses 13 effective hit pool and Ring 2 loses 12.
 - **Export.** Run `python compare.py fixtures/lich.pob fixtures/focus.txt --json`. Expect exit 0, an empty replaced slot, +912 energy shield and a quality warning.
 
 ## Gotchas

@@ -30,6 +30,22 @@ PoB2 chooses compatible slots. A ring can produce two different comparisons. The
 
 PoB2 supplies the stats. The CLI weighs the gains and losses for each slot. The JSON includes the active `ascendancy`, the applied `profile`, and each swap's `factors` and main `reason`.
 
+### Can you equip it?
+
+The CLI checks requirements before it ranks a swap. Each slot gets an `unusable` verdict if you lack the item's level or attributes, or if the swap breaks a requirement for your skills or remaining gear. The reason names the missing requirements. The JSON lists them in `unmet_requirements`. A wearable swap has an empty list.
+
+```powershell
+python compare.py fixtures/stormweaver.xml fixtures/armour.txt --tooltip
+```
+
+Honour Shroud would add 151 effective hit pool. The level 34 Stormweaver has 7 Dexterity. PoB2 requires level 63 and 54 Dexterity for the jacket. The CLI still shows the hypothetical stats and stock tooltip.
+
+The candidate must meet its requirements without counting attributes from either item in the replaced slot. The CLI also checks whether the swap disables the selected skill or removes the item that grants it.
+
+An existing attribute shortfall for a skill or another item only blocks a swap if it gets worse. For example, Freezing Mark already needs more Dexterity than the saved Stormweaver has. Replacing Onslaught Tether with Havoc Strap leaves that shortfall unchanged.
+
+PoB2 v0.26.0 counts support gems across weapon sets. A support gem on an inactive set can therefore affect the verdict.
+
 ### How the build affects the verdict
 
 The CLI uses Full DPS when available. Otherwise it uses the selected skill's combined DPS or hit DPS, with minion damage for a minion skill. For survival, it uses effective hit pool in the saved encounter. If either value is missing or infinite, it uses life plus energy shield.
@@ -40,7 +56,7 @@ The CLI also checks how far fire, cold, lightning, and chaos resistance fall sho
 
 The Stormweaver profile prioritizes continuous casting. If mana regeneration stops covering the selected skill's cost per second, the swap is a downgrade. Restoring coverage gives an upgrade. This assumes regeneration alone, without flasks or leech. When coverage stays the same or PoB2 lacks a positive cost or regeneration data, the normal tradeoff decides. Other ascendancies use the generic profile.
 
-Check the tooltip for requirements and modifiers PoB2 cannot model. A verdict assumes you can equip the item. The CLI warns about level requirements but does not check all attribute or skill requirements. Flasks and charms use activation comparisons and have no equipment verdict.
+Check the tooltip for modifiers PoB2 cannot model. Flasks and charms use activation comparisons and have no equipment verdict.
 
 The CLI and JSON warn when PoB2 changes quality, omits a copied rune line from its tooltip, or fails to allocate a saved passive. A missing rune line can also mean PoB2 combined or reformatted modifiers. The calculations follow PoB2's default paste settings, including augment copying and quality normalization.
 
@@ -63,6 +79,8 @@ The sample Havoc Strap replaces Onslaught Tether. The verifier repeats the swap 
 | Without the staff's regeneration modifier | 25.5/s | 22.9/s | Downgrade |
 
 Both swaps give +86 effective hit pool (+14.1%), +36 life, and 50 less mana. A separate Lua state loads stock PoB2 without the comparison hook. The verifier checks the full tooltip, the JSON stats, and the displayed values against that calculation.
+
+The verifier also checks Honour Shroud and a belt swap that breaks Freezing Mark. On a temporary copy, the equipped belt grants 21 Dexterity in place of 12 Strength. Havoc Strap drops Dexterity from 28 to 7, below the skill's requirement of 28.
 
 Open the same build in PoB2 v0.26.0 with the saved tree and default paste settings. Paste each item in **Items** and enable stat differences with **Ctrl+D** if necessary. Compare the lines for the same slot. PoB2 can adjust quality and copy augments on paste. Other versions and settings can give different numbers.
 
