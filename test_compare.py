@@ -158,6 +158,11 @@ class BuildTradeoffs(unittest.TestCase):
             after = dict(before, MissingColdResist=cold - 5, MissingFireResist=fire + 5)
             self.assertEqual(verdict(before, after)[0], expected)
 
+    def test_chaos_shortfall(self):
+        before = dict(MissingChaosResist=50, MissingColdResist=5)
+        after = dict(MissingChaosResist=40, MissingColdResist=15)
+        self.assertEqual(verdict(before, after)[0], "upgrade")
+
     def test_defences_count_once(self):
         before = dict(CombinedDPS=100, TotalEHP=100, Life=100, EnergyShield=0, MissingColdResist=0)
         after = dict(before, CombinedDPS=115, TotalEHP=90, Life=90, MissingColdResist=10)

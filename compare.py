@@ -14,8 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent
-ELEMENTS = ("FireResist", "ColdResist", "LightningResist")
-RESISTS = (*ELEMENTS, "ChaosResist")
+RESISTS = ("FireResist", "ColdResist", "LightningResist", "ChaosResist")
 DPS = {
     "FullDPS": "Full DPS",
     "MinionCombinedDPS": "Minion combined DPS",
@@ -137,7 +136,7 @@ def hit_pool(before, after):
 
 
 def resistance_gaps(before, after):
-    keys = ["Missing" + k for k in ELEMENTS if available(before, after, "Missing" + k)]
+    keys = ["Missing" + k for k in RESISTS if available(before, after, "Missing" + k)]
     changes = {k: k.removeprefix("Missing").removesuffix("Resist") for k in keys if before[k] != after[k]}
     if not changes:
         return Factor()

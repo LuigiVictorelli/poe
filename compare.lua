@@ -50,7 +50,7 @@ end
 local keys = {
     "TotalDPS", "CombinedDPS", "FullDPS", "Life", "EnergyShield", "TotalEHP",
     "FireResist", "ColdResist", "LightningResist", "ChaosResist",
-    "MissingFireResist", "MissingColdResist", "MissingLightningResist",
+    "MissingFireResist", "MissingColdResist", "MissingLightningResist", "MissingChaosResist",
     "ManaRegenRecovery", "ManaPerSecondCost",
 }
 local function snapshot(output)
