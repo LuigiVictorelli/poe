@@ -12,6 +12,7 @@ from compare import verdict
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "fixtures/deadeye.xml"
+STORMWEAVER = ROOT / "fixtures/stormweaver.xml"
 DEFENCES = ("Life", "EnergyShield", "FireResist", "ColdResist", "LightningResist", "ChaosResist")
 
 
@@ -26,6 +27,32 @@ def compare(item, build=BUILD, *, pipe=False):
 
 
 class TooltipParity(unittest.TestCase):
+    def test_stormweaver_belt(self):
+        data = compare("belt.txt", STORMWEAVER)
+        self.assertEqual(data["ascendancy"], "Stormweaver")
+        self.assertEqual(data["profile"], "Stormweaver")
+        swap, = data["comparisons"]
+        self.assertEqual(swap["verdict"], "upgrade")
+        self.assertEqual(swap["reason"], "+86 Effective Hit Pool (+14.1%)")
+        self.assertTrue(any("Cold" in factor and "Fire" in factor for factor in swap["factors"]))
+
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder) / "less-regen.xml"
+            xml = STORMWEAVER.read_text(encoding="utf-8")
+            build.write_text(xml.replace("66% increased Mana Regeneration Rate\n", "", 1), encoding="utf-8")
+            swap, = compare("belt.txt", build)["comparisons"]
+        before, after = swap["before"], swap["after"]
+        self.assertEqual(before["ManaRegenRecovery"], 25.5)
+        self.assertEqual(after["ManaRegenRecovery"], 22.9)
+        for stats in (before, after):
+            self.assertEqual(stats["ManaPerSecondCost"], 23.375)
+        self.assertEqual(swap["verdict"], "downgrade")
+        self.assertIn("Stormweaver", swap["reason"])
+        self.assertIn("mana", swap["reason"])
+        self.assertIn("+86 Effective Hit Pool (+14.1%)", swap["factors"])
+        self.assertEqual(verdict(before, after)[0], "upgrade")
+        self.assertEqual(verdict(after, before, "Stormweaver")[0], "upgrade")
+
     def test_bows(self):
         for name, hit, total, percent in [
             ("upgrade", "+23,786.9", "+23,111.7", "+50.3%"),
@@ -33,6 +60,8 @@ class TooltipParity(unittest.TestCase):
         ]:
             with self.subTest(name=name):
                 data = compare(name + ".txt", pipe=name == "upgrade")
+                self.assertEqual(data["ascendancy"], "Deadeye")
+                self.assertEqual(data["profile"], "generic")
                 self.assertEqual(data["skill"], "Ice Shot")
                 swap, = data["comparisons"]
                 self.assertEqual(swap["slot"], "Weapon 1")
@@ -100,14 +129,6 @@ class TooltipParity(unittest.TestCase):
             self.assertEqual(swap["dps_key"], "MinionCombinedDPS")
             self.assertAlmostEqual(swap["before"]["MinionCombinedDPS"], 179.1, places=1)
 
-    def test_swapping_caps(self):
-        before = dict(MissingColdResist=0, MissingFireResist=5, MissingLightningResist=0, CombinedDPS=100)
-        after = dict(before, MissingColdResist=30, MissingFireResist=0, CombinedDPS=110)
-        decision, reason = verdict(before, after)
-        self.assertEqual(decision, "downgrade")
-        self.assertIn("Cold", reason)
-        self.assertIn("Fire", reason)
-
     def test_invalid_inputs(self):
         for build, item in [(ROOT / "fixtures/upgrade.txt", b"text"), (BUILD, b""), (BUILD, b"invalid")]:
             with self.subTest(build=build, item=item):
@@ -116,6 +137,64 @@ class TooltipParity(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(result.stdout)
                 self.assertNotIn(b"Traceback", result.stderr)
+
+
+class BuildTradeoffs(unittest.TestCase):
+    def test_relative_damage_and_survival(self):
+        for damage, expected in [(100, "upgrade"), (1000, "downgrade")]:
+            before = dict(CombinedDPS=damage, TotalEHP=1000)
+            after = dict(CombinedDPS=damage + 20, TotalEHP=900)
+            self.assertEqual(verdict(before, after)[0], expected)
+
+    def test_main_reason_and_balanced_trade(self):
+        before = dict(CombinedDPS=100, TotalEHP=120)
+        after = dict(CombinedDPS=101, TotalEHP=180)
+        self.assertEqual(verdict(before, after), ("upgrade", "+60 Effective Hit Pool (+50.0%)"))
+        self.assertEqual(verdict(before, dict(CombinedDPS=120, TotalEHP=100))[0], "unchanged")
+
+    def test_largest_resistance_gap_matters_more(self):
+        for cold, fire, expected in [(50, 10, "upgrade"), (10, 50, "downgrade")]:
+            before = dict(MissingColdResist=cold, MissingFireResist=fire, MissingLightningResist=0)
+            after = dict(before, MissingColdResist=cold - 5, MissingFireResist=fire + 5)
+            self.assertEqual(verdict(before, after)[0], expected)
+
+    def test_chaos_shortfall(self):
+        before = dict(MissingChaosResist=50, MissingColdResist=5)
+        after = dict(MissingChaosResist=40, MissingColdResist=15)
+        self.assertEqual(verdict(before, after)[0], "upgrade")
+
+    def test_defences_count_once(self):
+        before = dict(CombinedDPS=100, TotalEHP=100, Life=100, EnergyShield=0, MissingColdResist=0)
+        after = dict(before, CombinedDPS=115, TotalEHP=90, Life=90, MissingColdResist=10)
+        self.assertEqual(verdict(before, after)[0], "upgrade")
+
+    def test_missing_totals(self):
+        self.assertEqual(verdict({}, {})[0], "unchanged")
+        before = dict(Life=100, EnergyShield=10, CombinedDPS=None, TotalDPS=100)
+        after = dict(before, TotalEHP=float("inf"), EnergyShield=30, TotalDPS=95)
+        self.assertEqual(verdict(before, after), ("upgrade", "Life + ES increased"))
+        self.assertEqual(verdict(before, dict(after, EnergyShield=10))[0], "downgrade")
+
+    def test_mana_cost_and_missing_data(self):
+        before = dict(ManaRegenRecovery=10, ManaPerSecondCost=10)
+        after = dict(before, ManaPerSecondCost=11)
+        self.assertEqual(verdict(before, after, "Stormweaver")[0], "downgrade")
+        self.assertEqual(verdict(before, after)[0], "unchanged")
+        for partial in [{}, {"ManaPerSecondCost": 11}, {"ManaRegenRecovery": 10},
+                        dict(before, ManaPerSecondCost=0)]:
+            self.assertEqual(verdict(partial, after, "Stormweaver")[0], "unchanged")
+            self.assertEqual(verdict(before, partial, "Stormweaver")[0], "unchanged")
+
+    def test_swapping_caps(self):
+        before = dict(MissingColdResist=0, MissingFireResist=5, MissingLightningResist=0, CombinedDPS=100)
+        capped = dict(before, MissingFireResist=0)
+        self.assertEqual(verdict(before, capped), ("upgrade", "Reached the resistance cap for Fire"))
+        self.assertEqual(verdict(capped, before), ("downgrade", "Below the resistance cap for Fire"))
+        after = dict(before, MissingColdResist=30, MissingFireResist=0, CombinedDPS=110)
+        decision, reason = verdict(before, after)
+        self.assertEqual(decision, "downgrade")
+        self.assertIn("Cold", reason)
+        self.assertIn("Fire", reason)
 
 
 if __name__ == "__main__":
