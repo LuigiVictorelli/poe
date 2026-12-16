@@ -20,4 +20,17 @@ for _, entry in ipairs(items.displayItemTooltip.lines) do
         table.insert(lines, StripEscapes(entry.text))
     end
 end
-return require("dkjson").encode(lines)
+local function numbers(output)
+    local stats = {}
+    for key, value in pairs(output) do
+        if type(key) == "string" and type(value) == "number" and math.abs(value) < math.huge then
+            stats[key] = value
+        end
+    end
+    return stats
+end
+
+local calculate, base = build.calcsTab:GetMiscCalculator()
+local before = numbers(base)
+local after = calculate({ repSlotName = "Belt", repItem = items.displayItem })
+return require("dkjson").encode({ tooltip = lines, before = before, after = numbers(after) })
