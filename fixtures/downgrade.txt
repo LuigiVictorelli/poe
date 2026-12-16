@@ -1,0 +1,30 @@
+Item Class: Bows
+Rarity: Rare
+Armageddon Song
+Gemini Bow
+--------
+Quality: +20% (augmented)
+Physical Damage: 151-291 (augmented)
+Lightning Damage: 1-67 (lightning)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.36 (augmented)
+--------
+Requires: Level 78 (unmet), 105 (augmented) Dex
+--------
+Sockets: S S 
+--------
+Item Level: 79
+--------
+36% increased Physical Damage (rune)
+--------
+Bow Attacks fire an additional Arrow (implicit)
+--------
+Adds 26 to 53 Physical Damage
+Adds 1 to 67 Lightning Damage
++59 to Accuracy Rating
+24% increased Attack Speed
+35% reduced Attribute Requirements
+15% increased Light Radius
+58% increased Physical Damage (desecrated)
+--------
+Note: ~b/o 77 chaos

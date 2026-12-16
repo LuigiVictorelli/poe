@@ -1,0 +1,28 @@
+Item Class: Foci
+Rarity: Rare
+Miracle Charm
+Oracular Focus
+--------
+Quality: +2% (augmented)
+Energy Shield: 156 (augmented)
+--------
+Requires: Level 61, 64 (augmented) Int
+--------
+Sockets: S 
+--------
+Item Level: 65
+--------
+14% increased Armour, Evasion and Energy Shield (rune)
+--------
+{ Prefix Modifier "Glimmering" (Tier: 9) - Energy Shield }
++24(18-24) to maximum Energy Shield
+{ Prefix Modifier "Indomitable" (Tier: 2) - Energy Shield }
+82(80-91)% increased Energy Shield
+{ Prefix Modifier "Mage's" (Tier: 1) - Caster, Gem }
++1 to Level of all Spell Skills
+{ Suffix Modifier "of the Talented" (Tier: 3) }
+25% reduced Attribute Requirements
+{ Suffix Modifier "of the Cloud" (Tier: 8) - Elemental, Lightning, Resistance }
++9(6-10)% to Lightning Resistance
+{ Desecrated Suffix Modifier "of the Walrus" (Tier: 4) - Elemental, Cold, Resistance }
++27(26-30)% to Cold Resistance

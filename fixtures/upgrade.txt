@@ -1,0 +1,44 @@
+Item Class: Bows
+Rarity: Rare
+Eagle Bane
+Obliterator Bow
+--------
+Quality: +30% (augmented)
+Physical Damage: 375-677 (augmented)
+Lightning Damage: 8-215 (lightning)
+Critical Hit Chance: 10.00% (augmented)
+Attacks per Second: 1.31 (augmented)
+--------
+Requires: Level 78, 163 Dex
+--------
+Sockets: S S S 
+--------
+Item Level: 82
+--------
++1 Suffix Modifier allowed (rune)
+20% increased Physical Damage (rune)
+Bow Attacks fire an additional Arrow (rune)
+--------
+{ Implicit Modifier }
+50% reduced Projectile Range
+--------
+{ Prefix Modifier "Merciless" (Tier: 1) — Damage, Physical, Attack }
+171(170-179)% increased Physical Damage
+{ Prefix Modifier "Vapourising" (Tier: 1) — Damage, Elemental, Lightning, Attack }
+Adds 8(1-12) to 215(202-234) Lightning Damage
+{ Desecrated Prefix Modifier "Flaring" (Tier: 1) — Damage, Physical, Attack }
+Adds 37(26-39) to 64(44-66) Physical Damage
+{ Fractured Suffix Modifier "of Unmaking" (Tier: 1) — Attack, Critical }
++5(4.41-5)% to Critical Hit Chance
+{ Suffix Modifier "of the Sniper" (Tier: 1) }
++4 to Level of all Projectile Skills
+{ Suffix Modifier "of Many" (Tier: 1) — Attack }
++198(175-200)% Surpassing chance to fire an additional Arrow
+{ Suffix Modifier "of Acclaim" (Tier: 1) — Attack, Speed }
+19(17-19)% increased Attack Speed
+--------
+Fractured Item
+--------
+Hinekora's Lock
+--------
+Note: ~b/o 1 mirror

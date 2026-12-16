@@ -1,0 +1,71 @@
+# Compare an item with a PoB2 build
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+
+Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#install-the-engine-in-a-fresh-checkout) before the first comparison.
+
+## Compare your gear
+
+1. Save your build in Path of Building 2. Select the skill, weapon set and configuration you want to compare before saving.
+2. Run the command below with the path to your XML file. A text file containing a PoB2 export code also works.
+3. Paste the full English item text into the terminal. Press Enter on an empty line to finish. For text with internal blank lines, use an item file.
+
+```powershell
+python compare.py "C:\Builds\My build.xml"
+```
+
+You can also pass a UTF-8 item file or pipe text into the command. Use `--tooltip` for the original PoB2 lines. Use `--json` for the bot.
+
+```powershell
+python compare.py fixtures/deadeye.xml fixtures/upgrade.txt --tooltip
+python compare.py fixtures/deadeye.xml fixtures/downgrade.txt --tooltip
+Get-Content -Raw fixtures/ring.txt | python compare.py fixtures/deadeye.xml --json
+```
+
+Each command starts a fresh PoB2 calculation. It reads the supplied build and text locally. It never reads your clipboard, connects to GGG, opens game files or saves changes to the build.
+
+## Read the result
+
+PoB2 chooses compatible slots. A ring can produce two different comparisons. The tool records the before and after values passed to PoB2's own item tooltip. It calculates changes before rounding. Resistance changes are percentage points. The tooltip also reports changes to resistance above the cap.
+
+The verdict is a local rule. The first difference in this list decides which item wins.
+
+1. Losing any capped elemental resistance gives a downgrade, even if another reaches its cap. Gaining a cap without losing one gives an upgrade.
+2. Full DPS when PoB2 compares it. Otherwise use the selected skill's combined DPS, including damage over time, or hit DPS if needed. Minion skills use the minion's damage when available.
+3. Effective hit pool when PoB2 supplies a finite value for both items. This accounts for avoidance in the saved encounter configuration.
+4. Life plus energy shield.
+5. Sum of effective fire, cold, lightning and chaos resistances.
+
+Equal totals give `unchanged`. Check the tooltip for other tradeoffs such as mana cost, requirements and modifiers PoB2 cannot model. A verdict assumes you can equip the item. The CLI warns about level requirements but does not check all attribute or skill requirements. Flasks and charms use activation comparisons and have no equipment verdict.
+
+The CLI and JSON warn when PoB2 changes quality, omits a copied rune line from its tooltip, or fails to allocate a saved passive. A missing rune line can also mean PoB2 combined or reformatted modifiers. The calculations follow PoB2's default paste settings, including augment copying and quality normalization.
+
+## Reproduce the checks
+
+```powershell
+python -m unittest -v
+```
+
+Open the same build in PoB2 v0.26.0 with the saved tree and default paste settings. Paste each item in **Items** and enable stat differences with **Ctrl+D** if necessary. Compare the lines for the same slot. PoB2 can adjust quality and copy augments on paste. Other versions and settings can give different numbers.
+
+The test uses a [level 96 Ice Shot Deadeye](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2232) decoded from a public export. The saved tree is version 0.5. The expected numbers come from v0.26.0 recalculating that build. The XML also contains older cached stats.
+
+| Item | What the test checks |
+| --- | --- |
+| [Eagle Bane](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/pull/2175) | Advanced copy text, +23,111.7 total DPS including Ignite. PoB2 flags reduced projectile range as unsupported. |
+| [Armageddon Song](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/1255) | Standard copy text, -23,515.1 total DPS including Ignite. The original character's unmet level tag does not apply to this Deadeye. |
+| [Sol Turn](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/558) | Each ring slot loses different resistances. |
+| [Honour Shroud](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/992) | The body armour loses 220 life and gains 487 energy shield. Effective hit pool drops 28.3%. PoB2 omits the lightning rune line during parsing. |
+
+Additional cases cover [Gas Arrow Full DPS](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2260), [a Lich with an empty offhand](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2796), and [a Ranger with Rhoa Mount](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/1255). For the minion test, the export's selected skill group changed from 8 to 7.
+
+## Install the engine in a fresh checkout
+
+If `.pob` is missing, install Git and run the following once. The [PoB2 source tree](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.26.0) supplies the Windows Lua runtime and game data.
+
+```powershell
+git clone --depth 1 --branch v0.26.0 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git .pob
+git -C .pob rev-parse HEAD
+```
+
+The tested commit is `3d6df1a6600976d50131baa5698e606f31e51db5`.

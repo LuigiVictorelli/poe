@@ -1,0 +1,8 @@
+.pob/
+.audit/
+builds/
+.env
+.env.*
+*.pem
+*.key
+__pycache__/

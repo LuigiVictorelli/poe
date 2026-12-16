@@ -1,0 +1,24 @@
+Item Class: Body Armours
+Rarity: Rare
+Honour Shroud
+Hawker's Jacket
+--------
+Quality: +20% (augmented)
+Evasion Rating: 809 (augmented)
+Energy Shield: 310 (augmented)
+--------
+Requires: Level 63, 70 Dex, 70 Int
+--------
+Sockets: S S 
+--------
+Item Level: 79
+--------
++12% to Lightning Resistance (rune)
+20% increased Armour, Evasion and Energy Shield (rune)
+--------
++159 to Evasion Rating
++61 to maximum Energy Shield
+80% increased Evasion and Energy Shield
++18% to Fire Resistance
+4.9 Life Regeneration per second
+59% reduced Ignite Duration on you
