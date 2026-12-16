@@ -161,24 +161,29 @@ def mana_coverage(stats):
         return regen >= cost
 
 
-def rank(before, after, profile):
+def rank(before, after, profile, unmet_requirements=()):
     key = dps_key(before, after)
     damage = stat_change(before[key], after[key], DPS[key], 1) if key else Factor()
     pool = hit_pool(before, after)
     gaps = resistance_gaps(before, after)
-    strongest_gain = max(0, pool.change, gaps.change)
-    strongest_loss = min(0, pool.change, gaps.change)
-    defence = strongest_gain + strongest_loss
-    score = damage.change + defence
     factors = [f.reason for f in (damage, pool, gaps) if f.reason]
+    mana_reason = None
     if profile == "Stormweaver":
         old, new = mana_coverage(before), mana_coverage(after)
         if old is not None and new is not None and old != new:
             coverage = "now covers" if new else "no longer covers"
-            reason = f"Stormweaver mana regen {coverage} the selected skill's mana cost per second"
-            return dict(dps_key=key, verdict="upgrade" if new else "downgrade",
-                        reason=reason, factors=[reason, *factors])
+            mana_reason = f"Stormweaver mana regen {coverage} the selected skill's mana cost per second"
+            factors.insert(0, mana_reason)
 
+    if unmet_requirements:
+        return dict(dps_key=key, verdict="unusable", reason=". ".join(unmet_requirements), factors=factors)
+    if mana_reason:
+        return dict(dps_key=key, verdict="upgrade" if new else "downgrade", reason=mana_reason, factors=factors)
+
+    strongest_gain = max(0, pool.change, gaps.change)
+    strongest_loss = min(0, pool.change, gaps.change)
+    defence = strongest_gain + strongest_loss
+    score = damage.change + defence
     if math.isclose(score, 0, abs_tol=1e-12):
         decision = "unchanged"
         reason = "Ranked changes balance out" if factors else "No change in the ranked totals"
@@ -236,7 +241,7 @@ def main():
         result = run_pob(read_build(args.build), read_item(args.item))
         result["profile"] = "Stormweaver" if result.get("ascendancy") == "Stormweaver" else "generic"
         for swap in result["comparisons"]:
-            swap.update(rank(swap["before"], swap["after"], result["profile"]))
+            swap.update(rank(swap["before"], swap["after"], result["profile"], swap["unmet_requirements"]))
         if args.json:
             print(json.dumps(result, indent=2))
         else:
