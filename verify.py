@@ -1,10 +1,11 @@
-"""Check the level 34 Stormweaver belt verdict against an unmodified PoB2 tooltip."""
+"""Compare the same Stormweaver belt swap at two mana regeneration rates with stock PoB2."""
 
 import argparse
 import json
 import math
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from difflib import unified_diff
 from pathlib import Path
@@ -19,6 +20,8 @@ ROWS = {
     "TotalEHP": ("Effective Hit Pool", 0),
     "Life": ("Life", 0),
     "EnergyShield": ("Energy shield", 0),
+    "ManaRegenRecovery": ("Mana regen/s", 1),
+    "ManaPerSecondCost": ("Mana cost/s", 3),
     "FireResist": ("Fire resistance", 0),
     "ColdResist": ("Cold resistance", 0),
     "LightningResist": ("Lightning resistance", 0),
@@ -63,7 +66,7 @@ def check_numbers(swap, stock, rows):
             raise SystemExit(f"Missing stock values in CLI: {row}")
 
 
-def verify(build):
+def check_belt(build, verdict):
     xml = build.read_bytes()
     item = BELT.read_bytes()
     output = cli(build, "--tooltip")
@@ -79,13 +82,19 @@ def verify(build):
     rows = [" ".join(line.split()) for line in table.splitlines()]
     data = json.loads(cli(build, "--json"))
     swap, = data["comparisons"]
-    if data["tooltip"] != expected or swap["slot"] != "Belt" or swap["verdict"] != "upgrade":
-        raise SystemExit("JSON belt comparison does not match the CLI.")
+    if data["tooltip"] != expected or swap["slot"] != "Belt" or data.get("ascendancy") != "Stormweaver":
+        raise SystemExit("Expected the stock Stormweaver belt comparison in JSON.")
+    if swap["verdict"] != verdict:
+        raise SystemExit(f"Expected {verdict}, got {swap['verdict']}: {swap['reason']}")
+    if verdict == "upgrade" and swap["reason"] != reason:
+        raise SystemExit(f"Expected the baseline EHP gain: {reason}")
+    if verdict == "downgrade" and not ("Stormweaver" in swap["reason"] and "mana" in swap["reason"].lower()):
+        raise SystemExit("Expected the Stormweaver mana tradeoff in the verdict.")
     check_numbers(swap, stock, rows)
     for row in [
         "Havoc Strap, Plate Belt | Selected skill: Ember Fusillade",
         "Belt | Replaces Onslaught Tether, Plate Belt",
-        f"UPGRADE | {reason}",
+        f"{verdict.upper()} | {swap['reason']}",
         "Effective Hit Pool 611 697 +86",
         "Life 544 580 +36",
     ]:
@@ -95,7 +104,30 @@ def verify(build):
         raise SystemExit("Stock PoB2 did not confirm the expected EHP and life changes.")
     if build.read_bytes() != xml or BELT.read_bytes() != item:
         raise SystemExit("Input changed during verification.")
-    print(f"PASS | Stock PoB2: {reason} | All {len(expected)} tooltip lines match | Inputs unchanged")
+    print(f"PASS | {verdict} | Stock PoB2: {reason} | All {len(expected)} tooltip lines and stats match")
+    return swap
+
+
+def verify(build):
+    xml = build.read_bytes()
+    mod = b"66% increased Mana Regeneration Rate"
+    if xml.count(mod) != 1:
+        raise SystemExit("Expected one staff mana regeneration modifier.")
+    print("Saved build")
+    saved = check_belt(build, "upgrade")
+    with tempfile.TemporaryDirectory() as folder:
+        variant = Path(folder) / "without-staff-regen.xml"
+        variant.write_bytes(xml.replace(mod, b""))
+        print("Same build without the staff mana regeneration modifier")
+        reduced = check_belt(variant, "downgrade")
+
+    for side, regen in [("before", (38.4, 25.5)), ("after", (34.5, 22.9))]:
+        original, variant = saved[side].copy(), reduced[side].copy()
+        if (original.pop("ManaRegenRecovery"), variant.pop("ManaRegenRecovery")) != regen:
+            raise SystemExit(f"Expected mana regeneration {side} the swap to be {regen}.")
+        if original != variant or original["ManaPerSecondCost"] != 23.375:
+            raise SystemExit(f"Expected the same {side} stats apart from mana regeneration.")
+    print("PASS | Same belt, upgrade then downgrade | Only regeneration changed | Inputs unchanged")
 
 
 if __name__ == "__main__":

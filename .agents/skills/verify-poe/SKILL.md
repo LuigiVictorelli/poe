@@ -50,8 +50,9 @@ if ($code -ne 0) { throw "Verification failed. See $proof" }
 ## Evidence
 
 Keep the command, build path, stdout, stderr, exit code and final PASS line.
-Require the CLI's upgrade, +86 effective hit pool and +36 life.
-The verifier compares every tooltip line against a fresh stock PoB2 calculation and checks both input files for changes.
+Require an upgrade on the saved build and a downgrade on the temporary copy without the staff's mana regeneration modifier.
+Both swaps must give +86 effective hit pool and +36 life. Only mana regeneration changes between the two sets of comparison stats.
+The verifier checks the stat tables, JSON snapshots, and every tooltip line against fresh stock PoB2 calculations. It checks the inputs for changes.
 Report any warnings. For other journeys record each entry point separately. Run the real CLI with the pinned engine and no mocks.
 
 ## Cleanup

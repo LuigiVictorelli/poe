@@ -28,15 +28,19 @@ Each command starts a fresh PoB2 calculation. It reads the supplied build and te
 
 PoB2 chooses compatible slots. A ring can produce two different comparisons. The tool records the before and after values passed to PoB2's own item tooltip. It calculates changes before rounding. Resistance changes are percentage points. The tooltip also reports changes to resistance above the cap.
 
-The verdict is a local rule. The first difference in this list decides which item wins.
+PoB2 supplies the stats. The CLI weighs the gains and losses for each slot. The JSON includes the active `ascendancy`, the applied `profile`, and each swap's `factors` and main `reason`.
 
-1. Losing any capped elemental resistance gives a downgrade, even if another reaches its cap. Gaining a cap without losing one gives an upgrade.
-2. Full DPS when PoB2 compares it. Otherwise use the selected skill's combined DPS, including damage over time, or hit DPS if needed. Minion skills use the minion's damage when available.
-3. Effective hit pool when PoB2 supplies a finite value for both items. This accounts for avoidance in the saved encounter configuration.
-4. Life plus energy shield.
-5. Sum of effective fire, cold, lightning and chaos resistances.
+### How the build affects the verdict
 
-Equal totals give `unchanged`. Check the tooltip for other tradeoffs such as mana cost, requirements and modifiers PoB2 cannot model. A verdict assumes you can equip the item. The CLI warns about level requirements but does not check all attribute or skill requirements. Flasks and charms use activation comparisons and have no equipment verdict.
+The CLI uses Full DPS when available. Otherwise it uses the selected skill's combined DPS or hit DPS, with minion damage for a minion skill. For survival, it uses effective hit pool in the saved encounter. If either value is missing or infinite, it uses life plus energy shield.
+
+Each change counts in proportion to the larger of the two values. For example, gaining 20 DPS at 100 DPS can outweigh losing a tenth of your effective hit pool. The same gain at 1,000 DPS cannot. The table and percentages still show the original PoB2 changes.
+
+The CLI also checks how far fire, cold, lightning, and chaos resistance fall short of their individual caps. It takes the root mean square of the gaps, so closing a larger gap matters more. A drop of one percentage point in that measure counts as a 1% defensive gain. Effective hit pool already reflects resistances, so only the larger defensive gain and the larger defensive loss count. The CLI adds the damage and defence changes. A tie gives `unchanged`.
+
+The Stormweaver profile prioritizes continuous casting. If mana regeneration stops covering the selected skill's cost per second, the swap is a downgrade. Restoring coverage gives an upgrade. This assumes regeneration alone, without flasks or leech. When coverage stays the same or PoB2 lacks a positive cost or regeneration data, the normal tradeoff decides. Other ascendancies use the generic profile.
+
+Check the tooltip for requirements and modifiers PoB2 cannot model. A verdict assumes you can equip the item. The CLI warns about level requirements but does not check all attribute or skill requirements. Flasks and charms use activation comparisons and have no equipment verdict.
 
 The CLI and JSON warn when PoB2 changes quality, omits a copied rune line from its tooltip, or fails to allocate a saved passive. A missing rune line can also mean PoB2 combined or reformatted modifiers. The calculations follow PoB2's default paste settings, including augment copying and quality normalization.
 
@@ -51,7 +55,14 @@ python verify.py fixtures/stormweaver.xml
 
 The [verify-poe skill](.agents/skills/verify-poe/SKILL.md) checks a level 34 Ember Fusillade Stormweaver. The public XML preserves the saved gear, skills, tree and configuration. It omits import history, item identifiers and tree view settings. Keep original saves in the ignored `builds/` folder.
 
-The sample Havoc Strap replaces Onslaught Tether. The CLI ranks the belt as an upgrade. A separate Lua state loads stock PoB2 without the comparison hook and checks the full tooltip. Expect +86 effective hit pool (+14.1%) and +36 life. The tradeoff includes 50 less mana.
+The sample Havoc Strap replaces Onslaught Tether. The verifier repeats the swap on a temporary copy without the staff's 66% increased Mana Regeneration Rate. Ember Fusillade costs 23.375 mana per second in both builds.
+
+| Stormweaver build | Mana regen before | Mana regen after | Belt verdict |
+| --- | ---: | ---: | --- |
+| Saved | 38.4/s | 34.5/s | Upgrade |
+| Without the staff's regeneration modifier | 25.5/s | 22.9/s | Downgrade |
+
+Both swaps give +86 effective hit pool (+14.1%), +36 life, and 50 less mana. A separate Lua state loads stock PoB2 without the comparison hook. The verifier checks the full tooltip, the JSON stats, and the displayed values against that calculation.
 
 Open the same build in PoB2 v0.26.0 with the saved tree and default paste settings. Paste each item in **Items** and enable stat differences with **Ctrl+D** if necessary. Compare the lines for the same slot. PoB2 can adjust quality and copy augments on paste. Other versions and settings can give different numbers.
 
