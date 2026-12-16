@@ -12,7 +12,7 @@ assert(not __mainObject__.promptMsg, __mainObject__.promptMsg)
 local items = build.itemsTab
 items.showStatDifferences = true
 items:CreateDisplayItemFromRaw(raw, true)
-assert(items.displayItem, "PoB2 could not parse the belt")
+assert(items.displayItem, "PoB2 could not parse the item")
 
 local lines = {}
 for _, entry in ipairs(items.displayItemTooltip.lines) do
@@ -32,5 +32,5 @@ end
 
 local calculate, base = build.calcsTab:GetMiscCalculator()
 local before = numbers(base)
-local after = calculate({ repSlotName = "Belt", repItem = items.displayItem })
+local after = calculate({ repSlotName = items.displayItem:GetPrimarySlot(), repItem = items.displayItem })
 return require("dkjson").encode({ tooltip = lines, before = before, after = numbers(after) })

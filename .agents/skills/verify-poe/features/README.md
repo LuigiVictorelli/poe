@@ -5,5 +5,6 @@ Capture each command, input source, output and exit code in a separate log under
 Report each missing input or failed entry point with its reason.
 
 - [Belt verdict](belt.md) checks file input, terminal paste and the stock tooltip.
+- [Equipment requirements](requirements.md) checks a blocked jacket and a belt that breaks a skill.
 - [JSON and ring slots](json.md) checks pipes, export codes, warnings and both ring replacements.
 - [Invalid inputs](errors.md) checks exit codes and diagnostics.

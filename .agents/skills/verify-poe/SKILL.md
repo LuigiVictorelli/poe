@@ -1,6 +1,6 @@
 ---
 name: verify-poe
-description: Verify the PoE2 item verdict CLI after changes to build loading, item parsing, ranking or output. Compare the level 34 Stormweaver belt swap with stock Path of Building 2.
+description: Verify the PoE2 item verdict CLI after changes to build loading, item parsing, requirements, ranking or output. Compare blocked and wearable Stormweaver swaps with stock Path of Building 2.
 ---
 
 # Verify the PoE2 CLI
@@ -36,22 +36,25 @@ Leave a mismatched checkout intact. See [engine installation](../../../README.md
 ## Drive
 
 Read the [feature map](features/README.md). Use a separate PowerShell session per run.
-For the belt swap, capture the CLI and stock comparison together.
+Capture the CLI and stock comparisons together.
 
 ```powershell
 $proof = ".audit/verify-$([guid]::NewGuid()).log"
 New-Item -ItemType Directory -Force .audit | Out-Null
-python verify.py $build 2>&1 | Tee-Object -FilePath $proof
+"python verify.py $build" | Out-File $proof
+python verify.py $build 2>&1 | Tee-Object -FilePath $proof -Append
 $code = $LASTEXITCODE
-"exit $code" | Add-Content -Path $proof
+"exit $code" | Out-File -Append $proof
 if ($code -ne 0) { throw "Verification failed. See $proof" }
 ```
 
 ## Evidence
 
 Keep the command, build path, stdout, stderr, exit code and final PASS line.
-Require an upgrade on the saved build and a downgrade on the temporary copy without the staff's mana regeneration modifier.
-Both swaps must give +86 effective hit pool and +36 life. Only mana regeneration changes between the two sets of comparison stats.
+Require `UNUSABLE` for Honour Shroud on the saved build. The verdict must name level 63 and 54 Dexterity. The character has level 34 and 7 Dexterity.
+On a temporary copy where the equipped belt supplies 21 Dexterity, require `UNUSABLE` for Havoc Strap. The verdict must name Freezing Mark and its 28 Dexterity requirement.
+Require an upgrade for Havoc Strap on the saved build and a downgrade on the copy without the staff's mana regeneration modifier.
+These two swaps must give +86 effective hit pool and +36 life. Only mana regeneration changes between their comparison stats.
 The verifier checks the stat tables, JSON snapshots, and every tooltip line against fresh stock PoB2 calculations. It checks the inputs for changes.
 Report any warnings. For other journeys record each entry point separately. Run the real CLI with the pinned engine and no mocks.
 

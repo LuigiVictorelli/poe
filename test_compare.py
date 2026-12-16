@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zlib
 
-from compare import verdict
+from compare import rank, verdict
 
 
 ROOT = Path(__file__).resolve().parent
@@ -32,6 +32,7 @@ class TooltipParity(unittest.TestCase):
         self.assertEqual(data["ascendancy"], "Stormweaver")
         self.assertEqual(data["profile"], "Stormweaver")
         swap, = data["comparisons"]
+        self.assertEqual(swap["unmet_requirements"], [])
         self.assertEqual(swap["verdict"], "upgrade")
         self.assertEqual(swap["reason"], "+86 Effective Hit Pool (+14.1%)")
         self.assertTrue(any("Cold" in factor and "Fire" in factor for factor in swap["factors"]))
@@ -101,9 +102,15 @@ class TooltipParity(unittest.TestCase):
         self.assertEqual(swap["after"]["EnergyShield"], 2836)
         self.assertIn("-220 Total Life (-13.1%)", data["tooltip"])
         self.assertIn("+487 Energy Shield (+20.7%)", data["tooltip"])
-        self.assertEqual(swap["verdict"], "downgrade")
-        self.assertEqual(swap["reason"], "-10,926 Effective Hit Pool (-28.3%)")
-        self.assertIn(swap["reason"], data["tooltip"])
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertIn("Grim Nock, Warmonger Bow", swap["reason"])
+        self.assertIn("Dexterity 163 (have 138)", swap["reason"])
+        for skill in ("Ice Shot", "Snipe", "Projected Mirage", "Tornado Shot", "Barrage"):
+            self.assertIn(f"{skill} requires Dexterity 157 (have 138)", swap["unmet_requirements"])
+        self.assertNotIn("Mana Remnants", swap["reason"])
+        loss = "-10,926 Effective Hit Pool (-28.3%)"
+        self.assertIn(loss, swap["factors"])
+        self.assertIn(loss, data["tooltip"])
         self.assertTrue(any("+12% to Lightning Resistance" in w for w in data["warnings"]))
 
     def test_current_tree_focus(self):
@@ -137,6 +144,85 @@ class TooltipParity(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(result.stdout)
                 self.assertNotIn(b"Traceback", result.stderr)
+
+
+class Requirements(unittest.TestCase):
+    def compare_text(self, item, build=STORMWEAVER, change=None):
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "item.txt"
+            candidate.write_text(item, encoding="utf-8")
+            if change:
+                xml = build.read_text(encoding="utf-8")
+                build = Path(folder) / "variant.xml"
+                build.write_text(xml.replace(*change, 1), encoding="utf-8")
+            return compare(candidate, build)["comparisons"]
+
+    def test_all_candidate_blockers_override_gain(self):
+        data = compare("armour.txt", STORMWEAVER)
+        swap, = data["comparisons"]
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertEqual(len(swap["unmet_requirements"]), 2)
+        self.assertIn("level 63 (have 34)", swap["reason"])
+        self.assertIn("Dexterity 54 (have 7)", swap["reason"])
+        self.assertIn("Requires level 63. Build is level 34.", data["warnings"])
+        self.assertIn("+151 Effective Hit Pool (+24.8%)", swap["factors"])
+
+    def test_level_only(self):
+        for swap in compare("ring.txt", STORMWEAVER)["comparisons"]:
+            self.assertEqual(swap["verdict"], "unusable")
+            self.assertEqual(swap["unmet_requirements"], [swap["reason"]])
+            self.assertIn("level 60 (have 34)", swap["reason"])
+
+    def test_cannot_use_strength_from_either_item_in_replaced_slot(self):
+        swap, = self.compare_text(
+            "Rarity: Rare\nStronghold\nSteel Plate\nImplicits: 0\n+12 to Strength",
+            change=("+15 to maximum Energy Shield", "+12 to Strength"),
+        )
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertEqual(swap["unmet_requirements"], [swap["reason"]])
+        self.assertIn("Strength 45 (have 42)", swap["reason"])
+
+    def test_only_one_ring_breaks_a_gem(self):
+        swaps = self.compare_text(
+            "Rarity: Rare\nFrost Loop\nIron Ring\nImplicits: 0\n+10 to Dexterity",
+            change=("+13 to Strength", "+21 to Dexterity"),
+        )
+        slots = {s["slot"]: s for s in swaps}
+        self.assertEqual(slots["Ring 1"]["verdict"], "unusable")
+        self.assertEqual(slots["Ring 1"]["unmet_requirements"], ["Freezing Mark requires Dexterity 28 (have 17)"])
+        self.assertEqual(slots["Ring 2"]["unmet_requirements"], [])
+
+    def test_worsened_skill_and_support_shortfalls(self):
+        swaps = self.compare_text("Rarity: Normal\nIron Ring", change=("+13 to Strength", "+5 to Dexterity"))
+        swap = next(s for s in swaps if s["slot"] == "Ring 1")
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertIn("Freezing Mark requires Dexterity 28 (have 7)", swap["reason"])
+        self.assertIn("Support Gems", swap["reason"])
+        self.assertIn("Dexterity 15 (have 7)", swap["reason"])
+
+    def test_incompatible_weapon(self):
+        swap, = self.compare_text("Rarity: Normal\nGelid Staff", BUILD)
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertIn("Ice Shot", swap["reason"])
+        self.assertIn("Bow", swap["reason"])
+        self.assertIn("Staff", swap["reason"])
+
+    def test_selected_skill_granted_by_outgoing_staff(self):
+        swap, = self.compare_text(
+            "Rarity: Normal\nVoltaic Staff", change=('mainSocketGroup="2"', 'mainSocketGroup="1"'),
+        )
+        self.assertEqual(swap["verdict"], "unusable")
+        self.assertIn("Freezing Shards", swap["reason"])
+        self.assertIn("Brood Roar", swap["reason"])
+
+    def test_requirements_override_mana_coverage(self):
+        before = dict(ManaRegenRecovery=9, ManaPerSecondCost=10)
+        after = dict(before, ManaRegenRecovery=10)
+        decision, factor = verdict(before, after, "Stormweaver")
+        self.assertEqual(decision, "upgrade")
+        result = rank(before, after, "Stormweaver", ["Requires level 60 (have 34)"])
+        self.assertEqual(result["verdict"], "unusable")
+        self.assertIn(factor, result["factors"])
 
 
 class BuildTradeoffs(unittest.TestCase):

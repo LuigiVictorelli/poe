@@ -70,23 +70,133 @@ end
 
 local items = build.itemsTab
 items.showStatDifferences = true
+local attributes = { Str = "Strength", Dex = "Dexterity", Int = "Intelligence" }
+
+local function statsWithSlotEmpty(slotName)
+    local calculate = build.calcsTab:GetMiscCalculator()
+    return calculate({ repSlotName = slotName }, false, nil, true)
+end
+
+local function attributeShortfalls(env)
+    local output, mods = env.player.output, env.modDB
+    local deficits = {}
+    if mods:Flag(nil, "IgnoreAttributeRequirements") then
+        return deficits
+    end
+    local highest = mods:Flag(nil, "GemAttributeRequirementsSatisfiedByHighestAttribute")
+    local useStrength = mods:Flag(nil, "StrengthSatisfiesMeleeWeaponsAndSkills")
+    for _, source in ipairs(env.requirementsTable) do
+        local item, gem = source.sourceItem, source.sourceGem
+        local stats = output
+        if item and item == env.override.repItem and (source.Str > 0 or source.Dex > 0 or source.Int > 0) then
+            stats = statsWithSlotEmpty(env.override.repSlotName)
+        end
+        local melee = useStrength and (item and item.base.weapon and env.data.weaponTypeInfo[item.base.type].melee
+            or gem and gem.gemData.tags.melee)
+        for attr, label in pairs(attributes) do
+            local needed = source[attr] or 0
+            if item then
+                needed = output[attr .. "RequirementsOn" .. source.sourceSlot] or 0
+            elseif gem then
+                needed = math.floor(needed * output.GlobalGemAttributeRequirements)
+            end
+            local have = math.min(stats[attr], output[attr])
+            if highest and gem then
+                have = math.max(stats.Str, stats.Dex, stats.Int)
+            elseif melee then
+                have = math.max(have, math.min(stats.Str, output.Str))
+            end
+            if needed > have then
+                local key = item or gem or source.source
+                local requirement = source.source .. " require"
+                if item then
+                    requirement = ("%s (%s) requires"):format(source.sourceSlot, item.name)
+                elseif gem then
+                    requirement = gem.nameSpec .. " requires"
+                end
+                deficits[key] = deficits[key] or {}
+                deficits[key][attr] = {
+                    amount = needed - have,
+                    message = ("%s %s %d (have %d)"):format(requirement, label, needed, have),
+                }
+            end
+        end
+    end
+    return deficits
+end
+
+local existing = attributeShortfalls(build.calcsTab.mainEnv)
+local function unmetRequirements(env)
+    local item = env.override.repItem
+    local unmet = setmetatable({}, { __jsontype = "array" })
+    local level = item.requirements.level or 0
+    if level > build.characterLevel then
+        table.insert(unmet, ("%s requires level %d (have %d)"):format(item.name, level, build.characterLevel))
+    end
+    local seen = {}
+    for source, deficits in pairs(attributeShortfalls(env)) do
+        for attr, deficit in pairs(deficits) do
+            local old = existing[source] and existing[source][attr]
+            if (not old or deficit.amount > old.amount) and not seen[deficit.message] then
+                table.insert(unmet, deficit.message)
+                seen[deficit.message] = true
+            end
+        end
+    end
+    local skill = env.player.mainSkill
+    if skill.disableReason and not mainSkill.disableReason then
+        local weapons = {}
+        for weapon in pairs(effect.grantedEffect.weaponTypes or {}) do
+            table.insert(weapons, weapon)
+        end
+        table.sort(weapons)
+        local required = #weapons > 0 and (" requires " .. table.concat(weapons, " or ")) or ""
+        table.insert(unmet, ("%s%s (equipped %s, %s)"):format(
+            effect.grantedEffect.name, required, item.type, skill.disableReason))
+    end
+    local group = mainSkill.socketGroup
+    if group and group.sourceItem then
+        local granted = isValueInArrayPred(env.grantedSkillsItems, function(grant)
+            return grant.slotName == group.slot and grant.skillId == group.gemList[1].skillId
+        end)
+        if not granted then
+            table.insert(unmet, ("Loses %s granted by %s"):format(effect.grantedEffect.name, group.sourceItem.name))
+        end
+    end
+    table.sort(unmet)
+    return unmet
+end
+
+local calcs = build.calcsTab.calcs
+local perform = calcs.perform
+local envByOutput = {}
+function calcs.perform(env, ...)
+    perform(env, ...)
+    if env.override.repItem and env.override.repItem == items.displayItem then
+        envByOutput[env.player.output] = env
+    end
+end
+
 local comparisons = {}
 local original = build.AddStatComparesToTooltip
 function build:AddStatComparesToTooltip(tooltip, before, after, header, ...)
-    local text = StripEscapes(header)
-    local slot = text:match("^Equipping this item in (.-) will give you:")
-    if tooltip == items.displayItemTooltip and slot then
+    local env = envByOutput[after]
+    if tooltip == items.displayItemTooltip and env then
+        local slot = items.slots[env.override.repSlotName]
+        local replaced = items.items[slot.selItemId]
         table.insert(comparisons, {
-            slot = slot,
-            replaced = text:match("%(replacing (.*)%)$") or json.null,
+            slot = slot.label or slot.slotName,
+            replaced = replaced and replaced.name or json.null,
             before = snapshot(before),
             after = snapshot(after),
+            unmet_requirements = unmetRequirements(env),
         })
     end
     return original(self, tooltip, before, after, header, ...)
 end
 
 items:CreateDisplayItemFromRaw(raw, true)
+calcs.perform = perform
 if not items.displayItem then
     error("PoB could not parse the item. Paste the full English Ctrl+C item text.", 0)
 end
