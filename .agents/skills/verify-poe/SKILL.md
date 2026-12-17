@@ -8,12 +8,11 @@ description: Verify the PoE2 item verdict CLI after changes to build loading, it
 ## Launch
 
 Use PowerShell at the repo root with Git and 64-bit Python 3.11 or newer on Windows.
-The repo includes the saved builds and copied items. Install the engine once.
+The repo includes the saved builds and copied items. All worktrees share one engine per Windows user.
 
 ```powershell
-if (!(Test-Path .pob)) {
-    git clone --depth 1 --branch v0.26.0 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git .pob
-}
+python -B pob.py
+if ($LASTEXITCODE) { throw "PoB2 setup failed" }
 $build = "builds/UigBot-Stormweaver.xml"
 if (!(Test-Path $build)) { $build = "fixtures/stormweaver.xml" }
 ```
@@ -30,8 +29,8 @@ Run this first when setup looks wrong. Stop on a nonzero exit.
 python -B verify.py --doctor $build
 ```
 
-Expect PoB2 commit `3d6df1a6600976d50131baa5698e606f31e51db5`, level 34 Stormweaver and the selected file.
-Leave a mismatched checkout intact. See [engine installation](../../../README.md#install-the-engine-in-a-fresh-checkout).
+Expect `%LOCALAPPDATA%\poe\PoB2\v0.26.0` at commit `3d6df1a6600976d50131baa5698e606f31e51db5`, level 34 Stormweaver and the selected file.
+Leave a mismatched checkout intact. See [engine installation](../../../README.md#install-the-shared-engine).
 
 ## Drive
 

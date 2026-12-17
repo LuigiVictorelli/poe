@@ -24,7 +24,7 @@ class SharedEngine(unittest.TestCase):
             self.assertIn(str(engine), doctor)
             result = subprocess.check_output(python + ["compare.py", build, "fixtures/belt.txt"],
                                              cwd=checkout, text=True)
-            self.assertIn("UPGRADE | +86 Effective Hit Pool", result)
+            self.assertIn("UPGRADE | +86 Effective Hit Pool", " ".join(result.split()))
             self.assertFalse(os.path.lexists(checkout / ".pob"))
 
         with tempfile.TemporaryDirectory() as folder:

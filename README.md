@@ -2,7 +2,7 @@
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
-Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#install-the-engine-in-a-fresh-checkout) before the first comparison.
+Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared engine](#install-the-shared-engine) before the first comparison.
 
 ## Check an item in PoE2
 
@@ -135,13 +135,17 @@ The test uses a [level 96 Ice Shot Deadeye](https://github.com/PathOfBuildingCom
 
 Additional cases cover [Gas Arrow Full DPS](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2260), [a Lich with an empty offhand](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2796), and [a Ranger with Rhoa Mount](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/1255). For the minion test, the export's selected skill group changed from 8 to 7.
 
-## Install the engine in a fresh checkout
+## Install the shared engine
 
-If `.pob` is missing, install Git and run the following once. The [PoB2 source tree](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/v0.26.0) supplies the Windows Lua runtime and game data.
+Install Git. Run these commands in any checkout under your Windows account.
 
 ```powershell
-git clone --depth 1 --branch v0.26.0 https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git .pob
-git -C .pob rev-parse HEAD
+python pob.py
+python verify.py --doctor
 ```
 
-The tested commit is `3d6df1a6600976d50131baa5698e606f31e51db5`.
+Every checkout and worktree uses `%LOCALAPPDATA%\poe\PoB2\v0.26.0`. Setup reuses a clean install of [PoB2 v0.26.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/3d6df1a6600976d50131baa5698e606f31e51db5). Doctor prints that path and commit `3d6df1a6600976d50131baa5698e606f31e51db5`. The source tree supplies the Lua runtime, headless scripts and game data. The desktop app updates separately.
+
+If setup reports a damaged or mismatched engine, inspect the directory and save any local changes. Move it aside before rerunning setup.
+
+Leave old `.pob` directories alone until all branches you use have this change. Never link a worktree to the shared engine. Git for Windows can follow a junction during `git worktree remove` and delete the target's contents. Remove legacy junctions themselves before removing those worktrees.
