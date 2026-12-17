@@ -1,4 +1,4 @@
-# Compare an item with a PoB2 build
+# Compare an item with your PoE2 character
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
@@ -6,9 +6,15 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared e
 
 ## Check an item in PoE2
 
-1. Save your equipped gear, selected skill and weapon set in Path of Building 2. Save again when your gear changes. The overlay reads that save for each comparison.
+1. Choose [live gear](#use-live-gear) or a saved build. For a saved build, select the gear, skill and weapon set in Path of Building 2. Save again when your gear changes.
 2. For follow-ups, run `codex login status`. If needed, run `codex login` and sign in with ChatGPT.
-3. Use windowed or borderless mode in PoE2. Close any older version of Gear Check. Create the desktop shortcut once with your save path.
+3. Use windowed or borderless mode in PoE2. Close any older version of Gear Check. For a live shortcut, replace `Example` with your character name.
+
+   ```powershell
+   python install.py --live Example
+   ```
+
+   For a saved build, give the installer your XML or export code file.
 
    ```powershell
    python install.py "C:\Builds\My build.xml"
@@ -16,7 +22,7 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared e
 
    Double-click **Gear Check** on the desktop. It starts without a console. The tray icon shows your build name when you hover over it. Check **Show hidden icons** if needed. The panel stays hidden until you press **F9** in PoE2 or copy an item there.
 
-   Run the installer again to change saves or after moving the project. With no argument, it uses `builds/UigBot-Stormweaver.xml`. To start from a terminal, run `python overlay.py "C:\Builds\My build.xml"`. Only one listener runs per Windows session.
+   Run the installer again to change characters or saves, or after moving the project. With no argument, it uses `builds/UigBot-Stormweaver.xml`. To start from a terminal, use `overlay.py` in place of `install.py`. Only one listener runs per Windows session.
 
 4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
 5. Drag the **Gear Check** title to move the panel. The panel keeps its distance from the game's upper-left corner when you move or resize the window. It stays inside the monitor's work area. Gear Check saves the position in `%LOCALAPPDATA%\poe\gear-check-position.txt` and restores it on restart.
@@ -30,9 +36,29 @@ Gear Check runs in its own process. It never hooks the game renderer. The keyboa
 
 If you copy again before the overlay reads, only the latest copy is available. On a missed or busy copy, release the keys and copy the item again.
 
-Comparisons run locally. The overlay never sends game input, reads game memory, changes game files or calls GGG services. It uses the [GGG overlay rules](https://www.pathofexile.com/developer/docs).
+Comparisons run locally. Gear Check never sends game input, reads game memory or changes game files. Only live mode calls GGG services. See the [GGG overlay rules](https://www.pathofexile.com/developer/docs).
 
 **Ask Codex** sends the question, recent conversation and PoB2 results, including item names, stats and tooltip lines, to Codex CLI. The raw clipboard and build file stay local. The panel keeps up to 12 turns in memory. Each request uses `codex exec --ephemeral` with the existing ChatGPT login, `gpt-6.3-astra` and medium reasoning. No API key or T3 Code process is required. If Codex is unavailable, comparisons still work.
+
+### Use live gear
+
+Start Gear Check with `python overlay.py --live Example` or use the live shortcut. Gear Check checks the PoB2 login in your Windows Documents folder under `Path of Building (PoE2)\Settings.xml` and its own encrypted cache. It tries the login with the later expiry first. If needed, approve the PoB2 login in the browser once. The callback uses localhost ports 49082 through 49084. If sign-in fails, zone tracking continues. Click **Refresh** to retry.
+
+Gear Check requests the named character from the PoE2 API at startup, on zone entry and when that character levels up. Click **Refresh** after changing equipment in place. Gear Check combines pending requests and waits at least ten seconds between starts. During a refresh, it holds the latest copied item for comparison against the new gear.
+
+The API can lag behind the game. **Stale** means the last refresh failed. Comparisons use the last successful import from this session. If the first import fails, click **Refresh** to retry.
+
+The header shows your character level and the current zone ID with its area level. **Stage** keeps the last combat area when you enter town or a hideout. Gear Check looks for `logs\Client.txt` in Steam libraries and standard standalone installs. It checks the last 512 KiB at startup and follows new English system records. It ignores chat and other characters' level-ups. Zone records belong to the game client, so restart with the right `--live` name if you switch characters.
+
+If the log is missing, startup and **Refresh** still work. Pass `--client-log` to either command to choose the file.
+
+```powershell
+python overlay.py --live Example --client-log "D:\Games\Path of Exile 2\logs\Client.txt"
+```
+
+PoB2 imports the tree, jewels, equipment and skills into a fresh build. It picks the skill group with the most gems and uses its default configuration. Use a saved build for a specific skill, weapon set or encounter. Gear Check replaces a separate XML per character in `%LOCALAPPDATA%\poe\live` only after a successful import.
+
+Gear Check uses PoB2's OAuth permissions and only requests character data. It leaves PoB2 settings and saves unchanged. Refreshed tokens stay in `oauth.bin` in the same local folder, protected by Windows for your user account. If a refresh invalidates the old token, PoB2 may ask you to sign in again. To forget the Gear Check login, quit and remove `oauth.bin`. Gear Check can still reuse a valid PoB2 login.
 
 ### Replay the recorded belt copy
 
