@@ -2,14 +2,14 @@
 
 import argparse
 import base64
-import ctypes
+import ctypes as c
 import json
 import math
 import os
 import sys
 import xml.etree.ElementTree as ET
 import zlib
-from contextlib import chdir
+from contextlib import ExitStack, chdir
 from pathlib import Path
 from typing import NamedTuple
 
@@ -69,31 +69,101 @@ def read_item(path):
     return item.strip()
 
 
+def _load_lua(runtime):
+    lua = c.CDLL(str(runtime / "lua51.dll"))
+    lua.luaL_newstate.argtypes = []
+    lua.luaL_newstate.restype = c.c_void_p
+    lua.luaL_openlibs.argtypes = [c.c_void_p]
+    lua.luaL_openlibs.restype = None
+    lua.luaL_loadstring.argtypes = [c.c_void_p, c.c_char_p]
+    lua.luaL_loadstring.restype = c.c_int
+    lua.lua_pushvalue.argtypes = [c.c_void_p, c.c_int]
+    lua.lua_pushvalue.restype = None
+    lua.lua_pushlstring.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+    lua.lua_pushlstring.restype = None
+    lua.lua_pcall.argtypes = [c.c_void_p, c.c_int, c.c_int, c.c_int]
+    lua.lua_pcall.restype = c.c_int
+    lua.lua_tolstring.argtypes = [c.c_void_p, c.c_int, c.POINTER(c.c_size_t)]
+    lua.lua_tolstring.restype = c.c_char_p
+    lua.lua_settop.argtypes = [c.c_void_p, c.c_int]
+    lua.lua_settop.restype = None
+    lua.lua_close.argtypes = [c.c_void_p]
+    lua.lua_close.restype = None
+    return lua
+
+
+def _check_lua(lua, state, status):
+    if status:
+        error = lua.lua_tolstring(state, -1, None)
+        message = error.decode("utf-8", "replace") if error else "Unknown Lua error"
+        raise RuntimeError(f"PoB2 failed. {message}")
+
+
+def _load_script(stack, runtime, script):
+    stack.enter_context(os.add_dll_directory(str(runtime)))
+    lua = _load_lua(runtime)
+    state = lua.luaL_newstate()
+    if not state:
+        raise RuntimeError("Could not create a Lua state.")
+    stack.callback(lua.lua_close, state)
+    lua.luaL_openlibs(state)
+    _check_lua(lua, state, lua.luaL_loadstring(state, script.read_bytes()))
+    return lua, state
+
+
+def _call_comparison(lua, state, xml, item):
+    for value in (xml, item):
+        data = value.encode("utf-8")
+        lua.lua_pushlstring(state, data, len(data))
+    _check_lua(lua, state, lua.lua_pcall(state, 2, 1, 0))
+    return json.loads(lua.lua_tolstring(state, -1, None))
+
+
 def run_pob(xml, item, *, script=ROOT / "compare.lua"):
     engine = engine_path()
-    runtime = engine / "runtime"
-    with os.add_dll_directory(str(runtime)), chdir(engine / "src"):
-        lua = ctypes.CDLL(str(runtime / "lua51.dll"))
-        lua.luaL_newstate.restype = ctypes.c_void_p
-        lua.lua_tolstring.restype = ctypes.c_char_p
-        state = ctypes.c_void_p(lua.luaL_newstate())
-        if not state:
-            raise RuntimeError("Could not create a Lua state.")
-        try:
-            lua.luaL_openlibs(state)
-            status = lua.luaL_loadstring(state, script.read_bytes())
-            if status == 0:
-                for value in (xml, item):
-                    data = value.encode("utf-8")
-                    lua.lua_pushlstring(state, data, ctypes.c_size_t(len(data)))
-                status = lua.lua_pcall(state, 2, 1, 0)
-            result = lua.lua_tolstring(state, -1, None)
-            if status:
-                message = result.decode("utf-8", "replace") if result else "Unknown Lua error"
-                raise RuntimeError(f"PoB2 failed. {message}")
-            return json.loads(result)
-        finally:
-            lua.lua_close(state)
+    with chdir(engine / "src"), ExitStack() as stack:
+        lua, state = _load_script(stack, engine / "runtime", script)
+        return _call_comparison(lua, state, xml, item)
+
+
+class Engine:
+    def __init__(self):
+        self._state = None
+
+    def __enter__(self):
+        if self._state is not None:
+            raise RuntimeError("Engine is already open.")
+        engine = engine_path()
+        self._src = engine / "src"
+        with ExitStack() as stack:
+            with chdir(self._src):
+                lua, state = _load_script(stack, engine / "runtime", ROOT / "compare.lua")
+                _check_lua(lua, state, lua.lua_pcall(state, 0, 1, 0))
+            self._resources = stack.pop_all()
+        self._lua, self._state = lua, state
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if self._state is not None:
+            self._state = None
+            self._resources.close()
+
+    def run(self, xml, item):
+        if self._state is None:
+            raise RuntimeError("Engine is not open.")
+        lua, state = self._lua, self._state
+        with chdir(self._src):
+            try:
+                lua.lua_pushvalue(state, 1)
+                return _call_comparison(lua, state, xml, item)
+            finally:
+                lua.lua_settop(state, 1)
+
+    def compare(self, xml, item):
+        return score(self.run(xml, item))
 
 
 def available(before, after, key):
@@ -197,6 +267,13 @@ def rank(before, after, profile, unmet_requirements=()):
     return dict(dps_key=key, verdict=decision, reason=reason, factors=factors)
 
 
+def score(result):
+    result["profile"] = "Stormweaver" if result.get("ascendancy") == "Stormweaver" else "generic"
+    for swap in result["comparisons"]:
+        swap.update(rank(swap["before"], swap["after"], result["profile"], swap["unmet_requirements"]))
+    return result
+
+
 def verdict(before, after, profile="generic"):
     result = rank(before, after, profile)
     return result["verdict"], result["reason"]
@@ -239,10 +316,7 @@ def main():
     parser.add_argument("--tooltip", action="store_true", help="also show the complete PoB2 tooltip")
     args = parser.parse_intermixed_args()
     try:
-        result = run_pob(read_build(args.build), read_item(args.item))
-        result["profile"] = "Stormweaver" if result.get("ascendancy") == "Stormweaver" else "generic"
-        for swap in result["comparisons"]:
-            swap.update(rank(swap["before"], swap["after"], result["profile"], swap["unmet_requirements"]))
+        result = score(run_pob(read_build(args.build), read_item(args.item)))
         if args.json:
             print(json.dumps(result, indent=2))
         else:
