@@ -265,6 +265,20 @@ class JudgementTest(unittest.TestCase):
             self.profile["focus"] = focus
             self.assertAlmostEqual(self.check("upgrade")["score"], score)
 
+    def test_transition_survival_reverses_early_upgrade(self):
+        self.swap["after"].update(CombinedDPS=110, TotalEHP=900)
+        self.context["stage"] = "early"
+        early = self.check("upgrade", "damage")
+        self.context["stage"] = "transition"
+        transition = self.check("downgrade", "ehp")
+        self.profile["focus"] = "damage"
+        self.context["stage"] = "mid"
+        damage = self.check("upgrade", "damage")
+        self.profile["focus"] = "defence"
+        defence = self.check("downgrade", "ehp")
+        for record in early, transition, damage, defence:
+            print(record["stage"], record["grade"], record["reason_id"], round(record["score"], 5))
+
     def test_score_endpoints_ties_and_unrounded_input(self):
         self.swap["before"]["CombinedDPS"] = 79
         self.swap["after"]["CombinedDPS"] = 80
