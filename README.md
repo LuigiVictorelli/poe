@@ -17,7 +17,9 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#insta
 4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**.
 5. To ask about the result, click the field below the verdict, type a question and press **Enter**. Click back into the game to compare the next item. Close the panel to stop capture.
 
-The overlay passes Ctrl+C through to the game. It reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and other clipboard owners. If you copy again before it reads, only the latest copy is available. On a missed or busy copy, release the keys and copy the item again.
+The overlay passes Ctrl+C through to the game. It reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and copies owned by another process. When Windows reports no clipboard owner, the overlay relies on PoE2 focus and a fresh clipboard sequence. It cannot identify who wrote that text.
+
+If you copy again before the overlay reads, only the latest copy is available. On a missed or busy copy, release the keys and copy the item again.
 
 Comparisons run locally. The overlay never sends game input, reads game memory, changes game files or calls GGG services. It uses the [GGG overlay rules](https://www.pathofexile.com/developer/docs).
 
