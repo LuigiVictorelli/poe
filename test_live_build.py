@@ -1,10 +1,13 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from chat import compare_item
 from compare import read_build
+from live import sync
 from live_build import import_character
 
 
@@ -26,8 +29,19 @@ class LiveBuildTest(unittest.TestCase):
     def setUp(self):
         self.build = Path(self.enterContext(tempfile.TemporaryDirectory())) / "live/character.xml"
 
-    def test_stock_import_and_comparison(self):
-        import_character(character(), self.build)
+    @patch("poe_api.HTTPSConnection")
+    @patch("live.settings_path")
+    @patch("live.build_path")
+    def test_stock_import_and_comparison(self, build_path, settings_path, https):
+        build_path.return_value = self.build
+        settings = self.build.parents[1] / "Settings.xml"
+        settings.write_text('<PathOfBuilding2><Accounts lastToken="fake" lastRefreshToken="fake" '
+                            'tokenExpiry="4102444800"/></PathOfBuilding2>')
+        settings_path.return_value = settings
+        response = https.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({"character": character()}).encode()
+        self.assertEqual(sync("Example", False), {"level": 43})
         xml = ET.fromstring(read_build(self.build))
         self.assertEqual(xml.find("Build").get("level"), "43")
         self.assertIn("4739", xml.find("Tree/Spec").get("nodes").split(","))
