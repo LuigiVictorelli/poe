@@ -43,7 +43,7 @@ class SourceTest(unittest.TestCase):
 
 class LiveTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.log = self.root / "Client.txt"
         self.log.write_text(AREA + "\n")
         self.requests = []
@@ -168,3 +168,8 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(sync("Example", False)["error"], "Login needed.")
             download.side_effect = RuntimeError("secret")
             self.assertNotIn("secret", str(sync("Example", True)))
+
+    def test_live_files_cannot_go_inside_a_checkout(self):
+        (self.root / ".git").mkdir()
+        with patch.dict("os.environ", LOCALAPPDATA=str(self.root)), self.assertRaises(ValueError):
+            build_path("Example")
