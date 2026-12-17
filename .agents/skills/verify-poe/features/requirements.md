@@ -8,3 +8,13 @@ Use the level 34 Stormweaver from [verify-poe](../SKILL.md).
 4. Check the saved build in the same run. Freezing Mark already lacks Dexterity before the swap. Havoc Strap leaves that gap unchanged. Expect `UPGRADE` and an empty `unmet_requirements` list.
 
 PoB2 calculates the jacket's requirements from the parsed item. The copied text lists different attribute values.
+
+## Selected skill and weapon
+
+Try replacing the Deadeye's bow with a staff. Keep Doctor on the Stormweaver XML.
+
+```powershell
+"Rarity: Normal`nGelid Staff" | python compare.py fixtures/deadeye.xml --json
+```
+
+Expect exit 0 and an `unusable` verdict for Weapon 1. Both `reason` and `unmet_requirements` should explain that Ice Shot requires a Bow and the swap equips a Staff.
