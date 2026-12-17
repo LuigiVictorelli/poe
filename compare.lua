@@ -153,7 +153,6 @@ local function selection(env)
     }
 end
 
--- Only ordinary affix families with a known interpretation for the v1 targets.
 local craftGroups = {
     IncreasedLife = "life", MaximumLifeIncreasePercent = "life",
     IncreasedMana = "mana", MaximumManaIncreasePercent = "mana",
@@ -426,6 +425,28 @@ local function compare(xml, raw)
     end
 
     local existing = attributeShortfalls(build.calcsTab.mainEnv)
+    local function profileRestrictions(env, item, group, skill, fail)
+        if group and not group.sourceItem and not skill.disableReason and not hasGrant(env, group) then
+            fail("skill", "Loses " .. effect.grantedEffect.name)
+        end
+        if item.classRestriction and item.classRestriction ~= build.spec.curClassName then
+            fail("restriction", item.name .. " requires class " .. item.classRestriction)
+        end
+        local slot = env.override.repSlotName
+        if selected.slots[slot] ~= nil and item.type ~= "Flask" and item.type ~= "Charm"
+            and not env.player.itemList[baseWeaponSlotName(slot)] then
+            fail("restriction", slot .. " is disabled in this configuration")
+        end
+        -- The pinned parser leaves the restriction on Smith's Masterwork unparsed.
+        local smith = env.allocNodes[9988]
+        if item.type == "Body Armour" and item.rarity ~= "NORMAL" and smith and smith.dn == "Smith's Masterwork" then
+            fail("restriction", "Smith's Masterwork requires Normal Body Armour")
+        end
+        if not identified(item, raw) then
+            fail("unknown", "Identify the item to verify its requirements")
+        end
+    end
+
     local function unmetRequirements(env)
         local item = env.override.repItem
         local unmet, failures, unchanged = {}, {}, {}
@@ -470,30 +491,10 @@ local function compare(xml, raw)
         if group and group.sourceItem and not hasGrant(env, group) then
             fail("skill", ("Loses %s granted by %s"):format(effect.grantedEffect.name, group.sourceItem.name))
         end
-        -- Preserve the saved-build verdict's original requirement list. Additional
-        -- legality checks are evidence for the profile judge only.
         for _, failure in ipairs(failures) do
             table.insert(unmet, failure.message)
         end
-        if group and not group.sourceItem and not skill.disableReason and not hasGrant(env, group) then
-            fail("skill", "Loses " .. effect.grantedEffect.name)
-        end
-        if item.classRestriction and item.classRestriction ~= build.spec.curClassName then
-            fail("restriction", item.name .. " requires class " .. item.classRestriction)
-        end
-        local slot = env.override.repSlotName
-        if selected.slots[slot] ~= nil and item.type ~= "Flask" and item.type ~= "Charm"
-            and not env.player.itemList[baseWeaponSlotName(slot)] then
-            fail("restriction", slot .. " is disabled in this configuration")
-        end
-        -- The pinned parser leaves the restriction on Smith's Masterwork unparsed.
-        local smith = env.allocNodes[9988]
-        if item.type == "Body Armour" and item.rarity ~= "NORMAL" and smith and smith.dn == "Smith's Masterwork" then
-            fail("restriction", "Smith's Masterwork requires Normal Body Armour")
-        end
-        if not identified(item, raw) then
-            fail("unknown", "Identify the item to verify its requirements")
-        end
+        profileRestrictions(env, item, group, skill, fail)
         table.sort(unmet)
         table.sort(unchanged)
         table.sort(failures, function(a, b) return a.message < b.message end)

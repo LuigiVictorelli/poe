@@ -21,7 +21,7 @@ for _, entry in ipairs(items.displayItemTooltip.lines) do
     end
 end
 local function numbers(output)
-    local stats = {}
+    local stats = { ChaosImmune = not not output.ChaosInoculation }
     for key, value in pairs(output) do
         if type(key) == "string" and type(value) == "number" and math.abs(value) < math.huge then
             stats[key] = value

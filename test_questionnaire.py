@@ -1,5 +1,3 @@
-"""Exercise all questionnaire branches without a display, event loop or live PoB."""
-
 from copy import deepcopy
 import unittest
 

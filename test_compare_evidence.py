@@ -1,9 +1,10 @@
-"""Exercise the overlay's evidence contract in a reusable, pinned PoB2 state."""
-
 import unittest
 import xml.etree.ElementTree as ET
 
+from build_profile import check_selection, validate
 from compare import Engine, ROOT, read_build, read_item
+from judge import judge
+from test_build_profile import FIRST
 
 
 FIXTURES = ROOT / "fixtures"
@@ -113,6 +114,12 @@ class ComparisonEvidence(unittest.TestCase):
                 self.assertEqual((swap["slot"], swap["slot_id"]), ("Weapon 1", slot))
                 self.assertEqual(swap["after_slots"][slot], "candidate")
                 self.assertEqual([s["set"] for s in swap["after_skills"] if s["main"]], [number])
+                profile = validate(FIRST | {"weapon_set": number, "locked_slots": [slot], "protected_skills": []})
+                check_selection(profile, selected)
+                judge(data, profile, {"id": "staff", "stage": "mid", "stage_source": "area"})
+                verdict = swap["judgement"]
+                print(slot, verdict["grade"], verdict["reason"])
+                self.assertEqual((verdict["grade"], verdict["reason_id"]), ("downgrade", "lock_0"))
 
     def test_level_attributes_and_existing_deficits_are_distinct(self):
         result = self.engine.compare(STORM, ARMOUR)

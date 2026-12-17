@@ -15,7 +15,6 @@ MAX_BYTES = 64 * 1024
 SCHEMA_PATH = Path(__file__).with_name("build_profile.schema.json")
 UPDATE_SAVE = "Update the active selection in PoB2 and save."
 
-# The form needs these choices even before a profile exists or jsonschema is loaded.
 ROSTER = {
     "Witch": ("Infernalist", "Blood Mage", "Lich", "Abyssal Lich"),
     "Ranger": ("Deadeye", "Pathfinder"),
@@ -76,7 +75,7 @@ def saved_names(selection):
 
 
 @cache
-def _validator():
+def validator():
     try:
         from jsonschema import Draft202012Validator
     except ImportError:
@@ -85,7 +84,6 @@ def _validator():
 
 
 def _field(key):
-    # Unknown keys and values in a shared file are untrusted display text.
     return key if isinstance(key, str) and re.fullmatch(r"[a-zA-Z_]\w{0,39}", key) else "field"
 
 
@@ -123,6 +121,9 @@ def _normalize_json(value, path="profile"):
     if isinstance(value, str):
         if re.search(r"[\ud800-\udfff]", value):
             raise ValueError(f"{path} contains invalid Unicode.")
+        if re.search(r"(?i)(?:[a-z]:[\\/]|\\\\|https?://|bearer\s+|\b(?:sk-|gh[pousr]_|github_pat_)[\w-]{10,}"
+                     r"|(?:api[_ -]?key|(?:access|refresh)[_ -]?token)\s*[:=])", value):
+            raise ValueError(f"{path} must be a build label without paths or credentials.")
         return normalize("NFC", value)
     if isinstance(value, float):
         if not isfinite(value):
@@ -135,7 +136,7 @@ def _normalize_json(value, path="profile"):
 def validate(profile):
     """Return a new v1 object. Validation never requires or changes the selected save."""
     try:
-        error = next(_validator().iter_errors(profile), None)
+        error = next(validator().iter_errors(profile), None)
         if error:
             raise ValueError(_schema_error(error))
         result = _normalize_json(profile)

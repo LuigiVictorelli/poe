@@ -1,5 +1,3 @@
-"""Build questionnaire and its in-memory draft. Persistence belongs to the overlay worker."""
-
 from collections import Counter
 from copy import deepcopy
 import math
@@ -105,7 +103,7 @@ def _saved_spelling(skills, name, main=False):
     try:
         match = bp.resolve_skill(skills, name, main=main)
     except ValueError:
-        return name  # A mismatched import stays editable on review.
+        return name
     return next(alias for alias in (match["name"], *match.get("aliases", ()))
                 if bp.name_key(name) == bp.name_key(alias))
 
@@ -526,7 +524,6 @@ class Questionnaire(tk.Frame):
         return self._control(button, field)
 
     def _choices(self, field, options, *, checks=False, columns=1, refresh=False, notes=None):
-        """Inline native controls keep keyboard selection inside the non-activating window."""
         current = self.v[field]
         group = tk.Frame(self.body, bg=PANEL)
         group.pack(fill="x")
@@ -666,7 +663,6 @@ class Questionnaire(tk.Frame):
         step = self.draft.step
         try:
             if step == 8:
-                # The worker rechecks the latest PoB2 selection, which may have changed since review.
                 profile = self.draft.profile()
                 self.saving = True
                 for widget in self.controls:
@@ -760,7 +756,7 @@ class Questionnaire(tk.Frame):
         choices, ambiguous = self.draft.protection_choices()
         skills = {name: name if name == skill["name"] else f"{name} ({skill['name']})"
                   for name, skill in choices.items()}
-        notes = {name: "Persistent" for name, skill in choices.items() if skill.get("persistent")}
+        notes = {name: "Persistent" for name, skill in choices.items() if skill.get("persistent") or skill.get("spirit_reserved")}
         self._choices("protected_skills", skills, checks=True, notes=notes)
         if ambiguous:
             self._text("Multiple enabled groups use " + ", ".join(ambiguous) + ". " + bp.UPDATE_SAVE, warning=True)

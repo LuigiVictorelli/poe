@@ -30,7 +30,7 @@ HOUR = 3600
 @dataclass(frozen=True)
 class Art:
     png: bytes
-    url: str  # Canonical wiki page for attribution
+    url: str
 
 
 def _title(value):
@@ -61,7 +61,6 @@ def _remaining(deadline):
 
 
 def _get(path, mime, deadline):
-    # HTTPSConnection never follows redirects. Only a path goes to the fixed host.
     end = min(deadline, monotonic() + 2)
     with closing(HTTPSConnection(HOST, timeout=_remaining(end))) as conn:
         conn.request("GET", path, headers=HEADERS)
@@ -173,7 +172,6 @@ def _decode(meta, png):
 
 
 def _cached(path):
-    # One atomic entry holds the timestamp, file metadata and raw PNG. mtime tracks use.
     try:
         with path.open("rb") as entry:
             line = entry.readline(4096)
@@ -266,7 +264,7 @@ class Artwork:
                 future.set_result(art)
 
     def _load(self, name, variant):
-        from PIL import Image  # Check the optional dependency before contacting the wiki.
+        from PIL import Image
 
         key = hashlib.sha256(f"{SITE}\nen\n{name}\n{variant}\nv1".encode()).hexdigest()
         path = self.cache / (key + ".art")

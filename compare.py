@@ -3,6 +3,7 @@
 import argparse
 import base64
 import ctypes as c
+import hashlib
 import json
 import math
 import os
@@ -313,11 +314,16 @@ def main():
     parser.add_argument("build", type=Path, metavar="BUILD", help="PoB2 XML or export code file")
     parser.add_argument("item", type=Path, metavar="ITEM", nargs="?", help="UTF-8 item file (default: stdin)")
     parser.add_argument("--json", action="store_true", help="print JSON including the tooltip")
+    parser.add_argument("--selection", action="store_true", help="inspect the active PoB2 build without a swap")
+    parser.add_argument("--fingerprint", help=argparse.SUPPRESS)
     parser.add_argument("--tooltip", action="store_true", help="also show the complete PoB2 tooltip")
     args = parser.parse_intermixed_args()
     try:
-        result = score(run_pob(read_build(args.build), read_item(args.item)))
-        if args.json:
+        xml = read_build(args.build)
+        if args.fingerprint and hashlib.sha256(xml.encode()).hexdigest() != args.fingerprint:
+            raise ValueError("Save changed. Copy the item again.")
+        result = run_pob(xml, "") if args.selection else score(run_pob(xml, read_item(args.item)))
+        if args.json or args.selection:
             print(json.dumps(result, indent=2))
         else:
             show(result, args.tooltip)

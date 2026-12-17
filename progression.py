@@ -1,5 +1,3 @@
-"""Local, opt-in progression evidence for one confirmed character and game PID."""
-
 from datetime import datetime
 from functools import cache
 import os
@@ -64,7 +62,6 @@ def _classify(area, fields):
 
 @cache
 def _registry():
-    """Index only the pinned generated Lua data, without executing it."""
     data = (engine_path() / "src/Data/WorldAreas.lua").read_text(encoding="utf-8")
     areas = {}
     for area, body in re.findall(r'^worldAreas\["(\w+)"\] = \{\n(.*?)^\}', data, re.M | re.S):
@@ -110,7 +107,6 @@ class _Event(NamedTuple):
 
 
 def _checkpoint(stream, size):
-    # Detect truncation followed by regrowth between polls. Keep no log text.
     length = min(size, 128)
     stream.seek(size - length)
     return hash(stream.read(length))
@@ -212,7 +208,6 @@ class Tracker:
         while self.offset < stat.st_size and not self.reset:
             line = stream.readline(min(WINDOW, stat.st_size - self.offset))
             if not line.endswith(b"\n"):
-                # Leave incomplete bytes on disk for the next poll, including split UTF-8.
                 if len(line) < WINDOW:
                     break
                 self.skip_line = True

@@ -4,16 +4,24 @@ import math
 import re
 import unicodedata
 from decimal import Decimal
+from typing import NamedTuple
 
 
-# Elemental and chaos guides, then damage, defence and movement weights.
+class Stage(NamedTuple):
+    elemental: int
+    chaos: int
+    damage: int
+    defence: int
+    speed: int
+
+
 STAGES = {
-    "early": (25, 0, 4, 3, 3),
-    "mid": (50, 0, 4, 4, 2),
-    "transition": (75, 20, 3, 6, 1),
-    "maps": (75, 30, 4, 5, 1),
-    "endgame": (75, 50, 5, 4, 1),
-    "pinnacle": (75, 75, 4, 5, 1),
+    "early": Stage(25, 0, 4, 3, 3),
+    "mid": Stage(50, 0, 4, 4, 2),
+    "transition": Stage(75, 20, 3, 6, 1),
+    "maps": Stage(75, 30, 4, 5, 1),
+    "endgame": Stage(75, 50, 5, 4, 1),
+    "pinnacle": Stage(75, 75, 4, 5, 1),
 }
 PENALTIES = {"early": (0, -10), "mid": (-20, -30), "transition": (-40, -50)}
 METRICS = {"player": "CombinedDPS", "hit": "TotalDPS", "minion": "MinionCombinedDPS",
@@ -31,7 +39,6 @@ LAYERS = {
 
 
 def _craft(item, targets, stage):
-    """PoB supplies only verified groups, limits and eligible, non-conflicting mods."""
     if not targets:
         return None
     unknown = dict(status="Unknown", rank=None, text="Unknown · Copy with advanced modifiers.")
@@ -62,7 +69,6 @@ def _craft(item, targets, stage):
             continue
         label = target.replace("_", " ")
         text = f"Target possible · {label} {side}, {tier} · {space}. Random roll."
-        # Sort descending within one grade. Stable ties retain copy order.
         return dict(status="Target possible", rank=[2, -index, room[side]], open=room,
                     target=target, side=side, tier=tier, text=text)
     detail = ""
@@ -116,7 +122,6 @@ def _rotation(skills):
 def _payment_margin(pool, keep, upfront, seconds, rate, regen):
     if pool is None or upfront is None or (seconds and None in (rate, regen)):
         return
-    # Decimal input keeps a burst exactly at the buffer from becoming a tiny deficit.
     remaining = Decimal(str(pool)) - keep - Decimal(str(upfront))
     if seconds:
         remaining -= seconds * max(0, Decimal(str(rate)) - Decimal(str(regen)))
@@ -159,7 +164,6 @@ class _Judgement:
         return self.fact(key, text, values, unit, source=source, direction=direction)
 
     def margin(self, key, label, values, unit, targets, *, hard=True, source="profile"):
-        """Only *new or worse* shortfalls veto a swap. Existing deficits remain visible."""
         old, new = values
         start, end = targets
         goal = _fmt(end) if start == end else f"{_fmt(start)} → {_fmt(end)}"
@@ -326,7 +330,7 @@ class _Judgement:
 
     def resistances(self):
         limits = self.profile["limits"]
-        elemental, chaos = STAGES[self.stage][:2]
+        stage = STAGES[self.stage]
         gaps = []
         self.immune = set()
         for element in ("Fire", "Cold", "Lightning", "Chaos"):
@@ -341,7 +345,7 @@ class _Judgement:
                 self.immune.add(key)
                 continue
             policy = limits["chaos" if key == "chaos" else "elemental"]
-            guide = chaos if key == "chaos" else elemental
+            guide = stage.chaos if key == "chaos" else stage.elemental
             stat = element + "Resist"
             values, missing = self.pair(stat), self.pair("Missing" + stat)
             caps = [v + m if None not in (v, m) else None for v, m in zip(values, missing)]
@@ -397,7 +401,6 @@ class _Judgement:
     def movement(self):
         floor = self.profile["limits"]["speed_pct"]
         old, new = self.pair("EffectiveMovementSpeedMod")
-        # Exact decimal conversion keeps 1.15 on a 15% floor.
         net = [float((Decimal(str(v)) - 1) * 100) if v is not None else None for v in (old, new)]
         if floor is not None:
             self.margin("speed", "Net movement", net, "%", (floor, floor))
@@ -438,7 +441,6 @@ class _Judgement:
         pair = self.pair("TotalEHP")
         label = "Effective hit pool"
         if None in pair:
-            # A missing flag is not evidence that adding the two pools is safe.
             redirected = any(value for s in self.sides for key, value in s.items() if key.endswith("MindOverMatter"))
             if not redirected and not self.immune and all(s.get("AdditivePool") is True for s in self.sides):
                 life, es = self.pair("LifeUnreserved"), self.pair("EnergyShield")
@@ -449,7 +451,7 @@ class _Judgement:
         if None in pair:
             self.missing.append(self.fact("ehp", "Check missing effective hit pool in PoB2.", pair, "points"))
             return
-        self.stat("ehp", label, pair, "points")
+        self.fact("ehp", f"{label} {pair[0]:,.2f} → {pair[1]:,.2f} points", pair, "points")
         return _relative(*pair)
 
     def layers(self):
@@ -469,8 +471,6 @@ class _Judgement:
                 self.stat(layer if not index else stat.lower(), label, pair, unit, lower=stat.endswith("Delay"))
 
     def check_basis(self, damage, pool):
-        # These diagnostics describe the engine's inputs. Never recover stats or
-        # classify equipment failures from the rendered tooltip.
         if self.normalized and (pool or (damage and "attack" in self.profile["delivery"])):
             self.missing.append(self.fact("quality", "Compare again at the copied quality in PoB2."))
         if any(w.startswith(("Copied rune line absent", "PoB2 did not allocate")) for w in self.warnings):
@@ -534,21 +534,20 @@ class _Judgement:
 
         defence = max(0, pool, gap) + min(0, pool, gap)
         focus = self.profile["focus"]
-        wd, wh, wm = STAGES[self.stage][2:]
-        # Stable sorting resolves equal contributions in defence, damage, speed order.
-        terms = [("defence", "ehp" if abs(pool) >= abs(gap) else "gap", defence, wh),
-                 ("damage", "damage", damage, wd), ("speed", "speed", movement, wm)]
-        weighted = {}
+        stage = STAGES[self.stage]
+        terms = [("defence", "ehp" if abs(pool) >= abs(gap) else "gap", defence, stage.defence),
+                 ("damage", "damage", damage, stage.damage), ("speed", "speed", movement, stage.speed)]
+        weighted = []
         denominator = 0
         for category, key, change, weight in terms:
             if change is not None:
                 if category == focus:
                     weight *= 2
-                weighted[key] = weight * change
+                weighted.append((key, weight * change))
                 denominator += weight
-        score = math.fsum(weighted.values()) / denominator
+        score = math.fsum(value for _, value in weighted) / denominator
         grade = "upgrade" if score > .005 else "downgrade" if score < -.005 else "unchanged"
-        ordered = sorted(weighted, key=lambda k: abs(weighted[k]), reverse=True)
+        ordered = [key for key, _ in sorted(weighted, key=lambda term: -abs(term[1]))]
         return self.finish(grade, ordered[0], score, ordered)
 
 
