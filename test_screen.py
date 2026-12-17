@@ -16,9 +16,7 @@ class MonitorTest(unittest.TestCase):
 
     def test_only_display_keeps_original_replay_bounds(self):
         screen = Monitor(0, 0, 3840, 2160)
-        self.assertEqual(choose_monitor([(screen, True)], ci=True), screen)
-        with self.assertRaises(RuntimeError):
-            choose_monitor([(screen, True)])
+        self.assertEqual(choose_monitor([(screen, True)]), screen)
         self.assertEqual(panel_bounds(screen.client(20, 40, 2560, 1440)), (46, 116, 582, 842))
         self.assertEqual(panel_bounds(screen.client(0, 0, 960, 820)), (26, 47, 562, 773))
 
@@ -45,4 +43,4 @@ class MonitorTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             choose_monitor([])
         with self.assertRaises(RuntimeError):
-            choose_monitor([(Monitor(0, 0, 800, 600), True), (Monitor(800, 0, 1600, 600), True)], ci=True)
+            choose_monitor([(Monitor(0, 0, 800, 600), True), (Monitor(800, 0, 1600, 600), True)])

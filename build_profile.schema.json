@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gear Check build_profile.json v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["version","character","skill","weapon_set","delivery","damage","metric","defences",
+               "mana","life","spare_spirit","protected_skills","locked_slots","limits","focus",
+               "fallback_stage","craft"],
+  "properties": {
+    "version": {"const": 1},
+    "character": {"$ref": "#/$defs/character"},
+    "skill": {"$ref": "#/$defs/name"},
+    "weapon_set": {"type": "integer", "minimum": 1, "maximum": 3},
+    "delivery": {
+      "type": "array", "uniqueItems": true, "minItems": 1,
+      "items": {"enum": ["attack","spell","minion","companion","totem","trap","trigger",
+                         "ailment","dot","support","shapeshift","other"]}
+    },
+    "damage": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["physical","fire","cold","lightning","chaos","other"]}
+    },
+    "metric": {"enum": ["player","hit","minion","full","utility"]},
+    "defences": {
+      "type": "array", "uniqueItems": true, "minItems": 1,
+      "items": {"enum": ["life","es","mana","armour","evasion","block","deflection","ward","other"]}
+    },
+    "mana": {"$ref": "#/$defs/cost"},
+    "life": {"$ref": "#/$defs/cost"},
+    "spare_spirit": {"type": ["integer","null"], "minimum": 0, "maximum": 100000},
+    "protected_skills": {"$ref": "#/$defs/names"},
+    "locked_slots": {"type": "array", "uniqueItems": true},
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "required": ["elemental","chaos","speed_pct","max_hit"],
+      "properties": {
+        "elemental": {"$ref": "#/$defs/resist"},
+        "chaos": {"$ref": "#/$defs/resist"},
+        "speed_pct": {"type": ["number","null"], "minimum": -100, "maximum": 1000},
+        "max_hit": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "physical": {"$ref": "#/$defs/hit"}, "fire": {"$ref": "#/$defs/hit"},
+            "cold": {"$ref": "#/$defs/hit"}, "lightning": {"$ref": "#/$defs/hit"},
+            "chaos": {"$ref": "#/$defs/hit"}
+          }
+        }
+      }
+    },
+    "focus": {"enum": ["balanced","damage","defence","speed"]},
+    "fallback_stage": {"enum": [null,"early","mid","transition","maps","endgame","pinnacle"]},
+    "craft": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["life","mana","spirit","speed","resist","attributes","regen",
+                         "defence","weapon_damage","skill_levels"]}
+    }
+  },
+  "oneOf": [
+    {"properties": {"weapon_set": {"const": 1}, "locked_slots": {"items": {"anyOf": [
+      {"$ref": "#/$defs/shared_slot"}, {"enum": ["Weapon 1","Weapon 2"]}
+    ]}}}},
+    {"properties": {"weapon_set": {"const": 2}, "locked_slots": {"items": {"anyOf": [
+      {"$ref": "#/$defs/shared_slot"}, {"enum": ["Weapon 1 Swap","Weapon 2 Swap"]}
+    ]}}}},
+    {"properties": {"weapon_set": {"const": 3}, "locked_slots": {"items": {"anyOf": [
+      {"$ref": "#/$defs/shared_slot"}, {"enum": ["Weapon 1 Set 3","Weapon 2 Set 3"]}
+    ]}}}}
+  ],
+  "$defs": {
+    "shared_slot": {"enum": ["Helmet","Body Armour","Gloves","Boots","Amulet","Belt",
+      "Ring 1","Ring 2","Ring 3","Charm 1","Charm 2","Charm 3","Flask 1","Flask 2",
+      "Arm 1","Arm 2","Leg 1","Leg 2","Prospero's Coin 1","Prospero's Coin 2"]},
+    "name": {"type": "string", "minLength": 1, "maxLength": 80,
+             "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f]+$"},
+    "names": {"type": "array", "uniqueItems": true, "maxItems": 16, "items": {"$ref": "#/$defs/name"}},
+    "hit": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+    "resist": {"oneOf": [{"enum": ["stage","cap"]}, {"type": "integer", "minimum": -200, "maximum": 90}]},
+    "cost": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "additionalProperties": false, "required": ["mode","keep"],
+          "properties": {
+            "mode": {"enum": ["regen","burst","conditional"]},
+            "keep": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "seconds": {"type": "integer", "minimum": 1, "maximum": 60},
+            "source": {"enum": ["leech","flask","on_hit","other"]}
+          },
+          "allOf": [
+            {"if": {"properties": {"mode": {"const": "burst"}}},
+             "then": {"required": ["seconds"]}, "else": {"not": {"required": ["seconds"]}}},
+            {"if": {"properties": {"mode": {"const": "conditional"}}},
+             "then": {"required": ["source"]}, "else": {"not": {"required": ["source"]}}}
+          ]
+        }
+      ]
+    },
+    "character": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": ["class","ascendancy"], "additionalProperties": false,
+          "properties": {"class": true, "ascendancy": true},
+          "oneOf": [
+            {"properties": {"class": {"const": "Witch"}, "ascendancy": {"enum": [null,"Infernalist","Blood Mage","Lich","Abyssal Lich"]}}},
+            {"properties": {"class": {"const": "Ranger"}, "ascendancy": {"enum": [null,"Deadeye","Pathfinder"]}}},
+            {"properties": {"class": {"const": "Duelist"}, "ascendancy": {"enum": [null,"Master at Arms","Knight"]}}},
+            {"properties": {"class": {"const": "Shadow"}, "ascendancy": {"enum": [null,"Assassin","Infiltrator"]}}},
+            {"properties": {"class": {"const": "Warrior"}, "ascendancy": {"enum": [null,"Titan","Warbringer","Smith of Kitava"]}}},
+            {"properties": {"class": {"const": "Sorceress"}, "ascendancy": {"enum": [null,"Stormweaver","Chronomancer","Disciple of Varashta"]}}},
+            {"properties": {"class": {"const": "Huntress"}, "ascendancy": {"enum": [null,"Amazon","Spirit Walker","Ritualist"]}}},
+            {"properties": {"class": {"const": "Mercenary"}, "ascendancy": {"enum": [null,"Tactician","Witchhunter","Gemling Legionnaire"]}}},
+            {"properties": {"class": {"const": "Monk"}, "ascendancy": {"enum": [null,"Martial Artist","Invoker","Acolyte of Chayula"]}}},
+            {"properties": {"class": {"const": "Druid"}, "ascendancy": {"enum": [null,"Oracle","Shaman"]}}}
+          ]
+        },
+        {
+          "required": ["custom_class","custom_ascendancy"], "additionalProperties": false,
+          "properties": {
+            "custom_class": {"$ref": "#/$defs/name"},
+            "custom_ascendancy": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/name"}]}
+          }
+        }
+      ]
+    }
+  }
+}

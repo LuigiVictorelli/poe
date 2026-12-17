@@ -6,6 +6,310 @@ io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0)
 dofile("HeadlessWrapper.lua")
 local json = require("dkjson")
 
+local statKeys = {
+    "TotalDPS", "CombinedDPS", "FullDPS", "TotalEHP", "Str", "Dex", "Int",
+    "Life", "LifeUnreserved", "LifeCost", "LifePerSecondCost", "LifeRegenRecovery",
+    "Mana", "ManaUnreserved", "ManaCostPayablePool", "ManaCost", "ManaPerSecondCost", "ManaRegenRecovery",
+    "LifePercentCost", "ManaPercentCost", "LifePercentPerSecondCost", "ManaPercentPerSecondCost",
+    "ESCost", "ESPerSecondCost", "ESPercentCost", "ESPercentPerSecondCost",
+    "RageCost", "SoulCost", "WardCost", "WardPerSecondCost", "WardPercentCost",
+    "Spirit", "SpiritUnreserved", "SpiritReserved", "EffectiveMovementSpeedMod",
+    "EnergyShield", "EnergyShieldRecharge", "EnergyShieldRechargeDelay", "EnergyShieldRegenRecovery",
+    "Armour", "Evasion", "EvadeChance", "AverageEvadeChance", "BlockChance", "BlockChanceMax",
+    "EffectiveBlockChance", "DeflectionRating", "DeflectChance", "DeflectEffect", "Ward",
+    "sharedMindOverMatter", "PhysicalMaximumHitTaken", "PhysicalMindOverMatter",
+}
+for _, element in ipairs({ "Fire", "Cold", "Lightning", "Chaos" }) do
+    table.insert(statKeys, "Missing" .. element .. "Resist")
+    for _, suffix in ipairs({ "Resist", "ResistTotal", "ResistOverCap", "MaximumHitTaken", "MindOverMatter" }) do
+        table.insert(statKeys, element .. suffix)
+    end
+end
+
+local function finite(value)
+    if type(value) == "number" and math.abs(value) < math.huge then
+        return value
+    end
+end
+
+local function snapshot(output, skill)
+    local stats = { ChaosImmune = not not output.ChaosInoculation }
+    for _, key in ipairs(statKeys) do
+        stats[key] = finite(output[key])
+    end
+    if skill.minion and output.Minion then
+        stats.MinionTotalDPS = finite(output.Minion.TotalDPS)
+        stats.MinionCombinedDPS = finite(output.Minion.CombinedDPS)
+    end
+    return stats
+end
+
+local function equippedSlots(env)
+    local slots = {}
+    for _, slot in ipairs(build.itemsTab.orderedSlots) do
+        -- Calculations use unsuffixed hand names even for set 2 and set 3.
+        if not slot.nodeId and not slot.parentSlot and not slot.inactive
+            and (slot.weaponSet == env.weaponSet or not slot.weaponSet and slot.shown()) then
+            local name = slot.slotName
+            local item = env.player.itemList[baseWeaponSlotName(name)]
+            if name:match("^Flask ") or name:match("^Charm ") then
+                -- PoB tracks activation separately from occupancy for these slots.
+                item = build.itemsTab.items[slot.selItemId]
+            end
+            if item and item == env.override.repItem then
+                slots[name] = "candidate"
+            else
+                slots[name] = item and item.id and tostring(item.id) or json.null
+            end
+        end
+    end
+    return slots
+end
+
+local function hasGrant(env, group)
+    if group.sourceItem or group.sourceNode then
+        local grants = group.sourceItem and env.grantedSkillsItems or env.grantedSkillsNodes
+        for _, grant in ipairs(grants) do
+            if grant.slotName == group.slot and grant.skillId == group.gemList[1].skillId then
+                return true
+            end
+        end
+        return false
+    end
+    if group.source == "Default Attack" and group.usingSkillSet == env.weaponSet then
+        local hands = env.player.itemList
+        local main, off = itemLib.getDefaultSkills(hands["Weapon 1"], hands["Weapon 2"])
+        for _, gem in ipairs(baseWeaponSlotName(group.slot) == "Weapon 1" and main or off) do
+            if gem.grantedEffectId == group.gemList[1].skillId then
+                return true
+            end
+        end
+        return false
+    end
+    return true
+end
+
+local function enabledSkills(env)
+    local groupIds, skills = {}, {}
+    for index, group in ipairs(build.skillsTab.socketGroupList) do
+        groupIds[group] = index
+    end
+    for _, skill in ipairs(env.player.activeSkillList) do
+        local group, active = skill.socketGroup, skill.activeEffect
+        local effect, gem = active.grantedEffect, active.srcInstance
+        -- The tooltip calculator reuses saved groups even after their granting item is gone.
+        if group and group.enabled and group["set" .. group.usingSkillSet] ~= false
+            and gem and gem.enabled and not skill.disableReason
+            and not active.statSet.skillFlags.disable and hasGrant(env, group) then
+            local gemName = active.gemData and active.gemData.name
+            local name = effect.name ~= "" and effect.name or gemName or gem.nameSpec
+            local aliases = {}
+            if gemName and gemName ~= name then
+                table.insert(aliases, gemName)
+            end
+            local minion = skill.minion
+            local attack = minion and minion.mainSkill and minion.mainSkill.activeEffect
+            table.insert(skills, {
+                name = name, aliases = aliases, effect = effect.id, group = groupIds[group],
+                set = group.usingSkillSet, count = gem.count or 1, main = skill == env.player.mainSkill,
+                spirit_reserved = finite(skill.skillData.SpiritReservedBase),
+                full_dps = not not group.includeInFullDPS,
+                minion = minion and minion.minionData and minion.minionData.name,
+                minion_effect = attack and attack.grantedEffect.id,
+            })
+        end
+    end
+    return skills
+end
+
+local function passiveFlags(env)
+    local flags = {}
+    for _, key in ipairs({ "ChaosInoculation", "CannotGainSpiritFromEquipment", "NoManaRegen",
+        "IgnoreAttributeRequirements", "GemAttributeRequirementsSatisfiedByHighestAttribute",
+        "StrengthSatisfiesMeleeWeaponsAndSkills", "AdditionalRingSlot", "AdditionalWeaponSet" }) do
+        flags[key] = not not env.modDB:Flag(nil, key)
+    end
+    return flags
+end
+
+local function selection(env)
+    local sets = {}
+    for set = 1, build.itemsTab:GetWeaponSetCount(env.modDB) do
+        table.insert(sets, set)
+    end
+    local output = env.player.output
+    local stats = snapshot(output, env.player.mainSkill)
+    -- MAIN writes a zero even when the tooltip calculator has no rotation.
+    if not (output.SkillDPS and next(output.SkillDPS)) then
+        stats.FullDPS = nil
+    end
+    return {
+        class = build.spec.curClassName,
+        ascendancy = build.spec.curAscendClassId ~= 0 and build.spec.curAscendClassName or json.null,
+        level = build.characterLevel, weapon_set = env.weaponSet, sets = sets,
+        skills = enabledSkills(env), slots = equippedSlots(env),
+        stats = stats, flags = passiveFlags(env),
+        penalty = env.configInput.resistancePenalty or -60,
+    }
+end
+
+local craftGroups = {
+    IncreasedLife = "life", MaximumLifeIncreasePercent = "life",
+    IncreasedMana = "mana", MaximumManaIncreasePercent = "mana",
+    BaseSpirit = "spirit", LocalIncreasedSpiritPercent = "spirit", MovementVelocity = "speed",
+    FireResistance = "resist", ColdResistance = "resist", LightningResistance = "resist",
+    ChaosResistance = "resist", AllResistances = "resist",
+    Strength = "attributes", Dexterity = "attributes", Intelligence = "attributes", AllAttributes = "attributes",
+    ManaRegeneration = "regen", LifeRegeneration = "regen",
+    LocalPhysicalDamageReductionRating = "defence", LocalPhysicalDamageReductionRatingPercent = "defence",
+    LocalEvasionRating = "defence", LocalEvasionRatingIncreasePercent = "defence",
+    LocalEnergyShield = "defence", LocalEnergyShieldPercent = "defence",
+    LocalArmourAndEvasion = "defence", LocalArmourAndEnergyShield = "defence", LocalEvasionAndEnergyShield = "defence",
+    LocalPhysicalDamage = "weapon_damage", LocalPhysicalDamagePercent = "weapon_damage",
+    LocalFireDamage = "weapon_damage", LocalColdDamage = "weapon_damage", LocalLightningDamage = "weapon_damage",
+}
+
+local function craftTargets(item, counts, occupied)
+    local candidates, best = {}, {}
+    for id, mod in pairs(item.affixes) do
+        local target = craftGroups[mod.group]
+        if mod.group and mod.group:match("^GlobalIncrease%a*SkillGemLevel") then
+            target = "skill_levels"
+        end
+        if target and not occupied[mod.group] and (mod.type == "Prefix" or mod.type == "Suffix")
+            and item:GetModSpawnWeight(mod) > 0 then
+            local side = mod.type:lower()
+            if counts[side] < counts[side .. "_limit"] then
+                table.insert(candidates, mod)
+                local old = best[target]
+                if mod.level <= item.itemLevel and (not old or mod.level > item.affixes[old].level
+                    or mod.level == item.affixes[old].level and id < old) then
+                    best[target] = id
+                end
+            end
+        end
+    end
+    local targets = setmetatable({}, { __jsontype = "object" })
+    for target, id in pairs(best) do
+        local mod, tier = item.affixes[id], 1
+        -- As in PoB's crafting list, rank within the base's series, including higher item levels.
+        for _, other in ipairs(candidates) do
+            if other.type == mod.type and other.group == mod.group and other.level > mod.level
+                and tableDeepEquals(other.statOrder, mod.statOrder) then
+                tier = tier + 1
+            end
+        end
+        targets[target] = {
+            side = mod.type:lower(),
+            tier = ("T%d %s (%s)"):format(tier, mod.affix, table.concat(mod, ", ")),
+        }
+    end
+    return targets
+end
+
+local function statPattern(line)
+    return (line:gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%-?%d+%.?%d*", "#"))
+end
+
+local function verifiedAffixes(item, raw)
+    if not item.crafted or not item.affixes or not item.itemLevel or item.itemLevel < 1
+        or item.type == "Charm" or item.type == "Flask"
+        or (item.rarity ~= "RARE" and item.rarity ~= "MAGIC") then
+        return
+    end
+    -- Normalisation can reserialize the item, clearing advancedCopy. Cross-check
+    -- original headings against PoB's resolved groups instead of counting stat lines.
+    local headings = { prefix = {}, suffix = {} }
+    for line in raw:gmatch("[^\r\n]+") do
+        local side, name = line:match('^%s*{ [^"]-(%a+) Modifier "([^"]+)"')
+        local sideNames = side and headings[side:lower()]
+        if sideNames then
+            table.insert(sideNames, name)
+        end
+    end
+    local counts = {
+        prefix = 0, suffix = 0,
+        prefix_limit = item.prefixes.limit or item.affixLimit / 2,
+        suffix_limit = item.suffixes.limit or item.affixLimit / 2,
+    }
+    local occupied, expected = {}, { prefix = 0, suffix = 0 }
+    local open = #headings.prefix < counts.prefix_limit or #headings.suffix < counts.suffix_limit
+    local patterns = {}
+    for side, list in pairs({ prefix = item.prefixes, suffix = item.suffixes }) do
+        for _, entry in ipairs(list) do
+            if entry.modId ~= "None" then
+                local mod = item.affixes[entry.modId]
+                counts[side] = counts[side] + 1
+                if not mod or not mod.group or occupied[mod.group] or mod.type:lower() ~= side
+                    or mod.affix ~= headings[side][counts[side]] then
+                    return
+                end
+                occupied[mod.group] = true
+                expected[side] = expected[side] + #mod
+                -- Only infer available groups if the parsed stats confirm the
+                -- headings. PoB can fall back to a same-named mod on another base.
+                if open then
+                    if item:GetModSpawnWeight(mod) <= 0 then
+                        return
+                    end
+                    for _, text in ipairs(mod) do
+                        local key = side .. statPattern(text)
+                        patterns[key] = (patterns[key] or 0) + 1
+                    end
+                end
+            end
+        end
+        if counts[side] ~= #headings[side] or counts[side] > counts[side .. "_limit"] then
+            return
+        end
+    end
+    for _, line in ipairs(item.explicitModLines) do
+        local side = line.prefix and "prefix" or line.suffix and "suffix"
+        if not side then
+            return
+        end
+        expected[side] = expected[side] - 1
+        if open then
+            local key = side .. statPattern(line.line)
+            if not patterns[key] or patterns[key] == 0 then
+                return
+            end
+            patterns[key] = patterns[key] - 1
+        end
+    end
+    if not next(occupied) or expected.prefix ~= 0 or expected.suffix ~= 0 then
+        return
+    end
+    counts.targets = craftTargets(item, counts, occupied)
+    return counts
+end
+
+local function identified(item, raw)
+    return item.name ~= "Unidentified item" and not ("\n" .. raw .. "\n"):find("\nUnidentified\r?\n")
+end
+
+local function itemInfo(item, raw)
+    local known = identified(item, raw)
+    local unique = known and item:GetUniqueDBItem()
+    local info = {
+        base = item.base.name, unique = unique and unique.title or json.null,
+        rarity = item.rarity:lower(), identified = known,
+        item_level = item.itemLevel, type = item.type, required_level = item.requirements.level or 0,
+        required_class = item.classRestriction, corrupted = not not item.corrupted,
+        mirrored = not not item.mirrored, unmodifiable = not not item.sanctified,
+    }
+    for line in raw:gmatch("[^\r\n]+") do
+        local text = line:lower()
+        if text == "unmodifiable" or text == "cannot be modified" then
+            info.unmodifiable = true
+        end
+    end
+    if info.identified and not (info.corrupted or info.mirrored or info.unmodifiable) then
+        info.affixes = verifiedAffixes(item, raw)
+    end
+    return info
+end
+
 local loadedXml = nil
 local function compare(xml, raw)
     __mainObject__.promptMsg = nil
@@ -30,6 +334,10 @@ local function compare(xml, raw)
         error("Select a main skill in PoB2 and save the build first.", 0)
     end
     loadedXml = xml
+    local selected = selection(build.calcsTab.mainEnv)
+    if raw == "" then
+        return json.encode(selected)
+    end
 
     local function savedNodes()
         for _, section in ipairs(build.xmlSectionList) do
@@ -55,27 +363,6 @@ local function compare(xml, raw)
     end
     if #missing > 0 then
         table.insert(warnings, "PoB2 did not allocate saved passive nodes " .. table.concat(missing, ", "))
-    end
-
-    local keys = {
-        "TotalDPS", "CombinedDPS", "FullDPS", "Life", "EnergyShield", "TotalEHP",
-        "FireResist", "ColdResist", "LightningResist", "ChaosResist",
-        "MissingFireResist", "MissingColdResist", "MissingLightningResist", "MissingChaosResist",
-        "ManaRegenRecovery", "ManaPerSecondCost",
-    }
-    local function snapshot(output)
-        local stats = {}
-        for _, key in ipairs(keys) do
-            stats[key] = output[key]
-        end
-        if stats.TotalEHP == math.huge then
-            stats.TotalEHP = nil
-        end
-        if mainSkill.minion and output.Minion then
-            stats.MinionTotalDPS = output.Minion.TotalDPS
-            stats.MinionCombinedDPS = output.Minion.CombinedDPS
-        end
-        return stats
     end
 
     local items = build.itemsTab
@@ -128,6 +415,7 @@ local function compare(xml, raw)
                     deficits[key] = deficits[key] or {}
                     deficits[key][attr] = {
                         amount = needed - have,
+                        required = needed,
                         message = ("%s %s %d (have %d)"):format(requirement, label, needed, have),
                     }
                 end
@@ -137,21 +425,55 @@ local function compare(xml, raw)
     end
 
     local existing = attributeShortfalls(build.calcsTab.mainEnv)
+    local function profileRestrictions(env, item, group, skill, fail)
+        if group and not group.sourceItem and not skill.disableReason and not hasGrant(env, group) then
+            fail("skill", "Loses " .. effect.grantedEffect.name)
+        end
+        if item.classRestriction and item.classRestriction ~= build.spec.curClassName then
+            fail("restriction", item.name .. " requires class " .. item.classRestriction)
+        end
+        local slot = env.override.repSlotName
+        if selected.slots[slot] ~= nil and item.type ~= "Flask" and item.type ~= "Charm"
+            and not env.player.itemList[baseWeaponSlotName(slot)] then
+            fail("restriction", slot .. " is disabled in this configuration")
+        end
+        -- The pinned parser leaves the restriction on Smith's Masterwork unparsed.
+        local smith = env.allocNodes[9988]
+        if item.type == "Body Armour" and item.rarity ~= "NORMAL" and smith and smith.dn == "Smith's Masterwork" then
+            fail("restriction", "Smith's Masterwork requires Normal Body Armour")
+        end
+        if not identified(item, raw) then
+            fail("unknown", "Identify the item to verify its requirements")
+        end
+    end
+
     local function unmetRequirements(env)
         local item = env.override.repItem
-        local unmet = setmetatable({}, { __jsontype = "array" })
+        local unmet, failures, unchanged = {}, {}, {}
+        local function fail(kind, message, required)
+            table.insert(failures, { kind = kind, message = message, required = required })
+        end
         local level = item.requirements.level or 0
         if level > build.characterLevel then
-            table.insert(unmet, ("%s requires level %d (have %d)"):format(item.name, level, build.characterLevel))
+            fail("level", ("%s requires level %d (have %d)"):format(item.name, level, build.characterLevel), level)
         end
-        local seen = {}
+        local seen, prior = {}, {}
         for source, deficits in pairs(attributeShortfalls(env)) do
             for attr, deficit in pairs(deficits) do
                 local old = existing[source] and existing[source][attr]
-                if (not old or deficit.amount > old.amount) and not seen[deficit.message] then
-                    table.insert(unmet, deficit.message)
-                    seen[deficit.message] = true
+                if not old or deficit.amount > old.amount then
+                    if not seen[deficit.message] then
+                        fail("attribute", deficit.message, deficit.required)
+                        seen[deficit.message] = true
+                    end
+                else
+                    prior[deficit.message] = true
                 end
+            end
+        end
+        for message in pairs(prior) do
+            if not seen[message] then
+                table.insert(unchanged, message)
             end
         end
         local skill = env.player.mainSkill
@@ -162,20 +484,21 @@ local function compare(xml, raw)
             end
             table.sort(weapons)
             local required = #weapons > 0 and (" requires " .. table.concat(weapons, " or ")) or ""
-            table.insert(unmet, ("%s%s (equipped %s, %s)"):format(
+            fail("skill", ("%s%s (equipped %s, %s)"):format(
                 effect.grantedEffect.name, required, item.type, skill.disableReason))
         end
         local group = mainSkill.socketGroup
-        if group and group.sourceItem then
-            local granted = isValueInArrayPred(env.grantedSkillsItems, function(grant)
-                return grant.slotName == group.slot and grant.skillId == group.gemList[1].skillId
-            end)
-            if not granted then
-                table.insert(unmet, ("Loses %s granted by %s"):format(effect.grantedEffect.name, group.sourceItem.name))
-            end
+        if group and group.sourceItem and not hasGrant(env, group) then
+            fail("skill", ("Loses %s granted by %s"):format(effect.grantedEffect.name, group.sourceItem.name))
         end
+        for _, failure in ipairs(failures) do
+            table.insert(unmet, failure.message)
+        end
+        profileRestrictions(env, item, group, skill, fail)
         table.sort(unmet)
-        return unmet
+        table.sort(unchanged)
+        table.sort(failures, function(a, b) return a.message < b.message end)
+        return unmet, failures, unchanged
     end
 
     local calcs = build.calcsTab.calcs
@@ -195,12 +518,24 @@ local function compare(xml, raw)
         if tooltip == items.displayItemTooltip and env then
             local slot = items.slots[env.override.repSlotName]
             local replaced = items.items[slot.selItemId]
+            local unmet, failures, unchanged = unmetRequirements(env)
+            local required = setmetatable({}, { __jsontype = "object" })
+            for attr in pairs(attributes) do
+                required[attr] = finite(after[attr .. "RequirementsOn" .. baseWeaponSlotName(slot.slotName)])
+            end
             table.insert(comparisons, {
                 slot = slot.label or slot.slotName,
+                slot_id = env.override.repSlotName,
                 replaced = replaced and replaced.name or json.null,
-                before = snapshot(before),
-                after = snapshot(after),
-                unmet_requirements = unmetRequirements(env),
+                before = snapshot(before, mainSkill),
+                after = snapshot(after, env.player.mainSkill),
+                after_slots = equippedSlots(env),
+                after_skills = enabledSkills(env),
+                after_flags = passiveFlags(env),
+                required_attributes = required,
+                unmet_requirements = unmet,
+                failures = failures,
+                existing_requirements = unchanged,
             })
         end
         return original(self, tooltip, before, after, header, ...)
@@ -244,6 +579,8 @@ local function compare(xml, raw)
     end
     return json.encode({
         item = item.name,
+        item_info = itemInfo(item, raw),
+        selection = selected,
         skill = effect.grantedEffect.name,
         ascendancy = build.spec.curAscendClassName,
         comparisons = comparisons,

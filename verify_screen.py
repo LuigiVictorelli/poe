@@ -2,7 +2,6 @@ from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from math import ceil
-import os
 from typing import NamedTuple
 
 
@@ -57,11 +56,11 @@ class Monitor(NamedTuple):
         self.check(label, hwnd)
 
 
-def choose_monitor(displays, *, ci=False):
+def choose_monitor(displays):
     for monitor, primary in displays:
-        if not primary or (ci and len(displays) == 1):
+        if not primary or len(displays) == 1:
             return monitor
-    raise RuntimeError(f"Desktop checks need a non-primary monitor outside single-display CI: {displays}")
+    raise RuntimeError(f"No suitable verification monitor: {displays}")
 
 
 @contextmanager
@@ -92,9 +91,9 @@ def verification_monitor():
     with physical_pixels():
         if not user.EnumDisplayMonitors(None, None, collect, 0):
             raise c.WinError(c.get_last_error())
-        monitor = choose_monitor(displays, ci=os.environ.get("CI", "").lower() in ("true", "1"))
+        monitor = choose_monitor(displays)
         print("Verification monitor", tuple(monitor), "work area",
-              "sole display on CI" if len(displays) == 1 else "non-primary")
+              "sole display" if len(displays) == 1 else "non-primary")
         yield monitor
 
 
