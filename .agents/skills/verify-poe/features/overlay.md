@@ -7,7 +7,7 @@ Require exit 0 and a final `PASS` for full coverage. Exit 1 means failure. Exit 
 
 Find `Verification monitor` in `run.log`. Expect `non-primary` unless Windows reports a single display.
 The log gives left, top, right, and bottom in physical pixels. Coordinates can be negative.
-Check that each `GetWindowRect` fits inside the selected monitor, including the hidden panels and the second launch dialog.
+Check that each `GetWindowRect` fits inside the selected monitor, including the hidden panels, second launch dialog and Quit menu.
 The generated game starts on that monitor. The fallback uses the same client position and size.
 On a small display the client shrinks to fit. The check still requires the exact panel position and size and clicks the scaled red X.
 
@@ -34,8 +34,10 @@ Add `--chat` only for an authorized online check with a signed-in Codex CLI. It 
 3. Right-click the icon in Explorer, including **Show hidden icons** if needed. Choose **Quit**. Require exit 0 from the original process and removal of the panel, icon, and listener.
 
 This phase starts a separate app through the installed link and exercises its real listener and tray. The panel replay runs in the verifier process.
-Only the test processes' panel and dialog move. Leave Explorer, its tray, and other windows in place.
+The verifier moves the shortcut panel while it is hidden. Only the temporary launches load a startup helper.
+It gives the duplicate dialog a hidden owner on the selected monitor and opens the real Quit menu at that monitor's center.
+The verifier measures both popups without moving them. Explorer and the mouse pointer stay in place.
 The check uses the installer in a temporary desktop folder. For a hidden icon, it looks for Explorer's English **Show hidden icons** button.
-If Gear Check is running, both test launches share a unique mutex name.
+Both test launches share a unique mutex name.
 Only the test processes use that name. The helper cleans up its processes and temporary files on failure.
 A forced termination fails the check. Keep the failed log and confirm the recorded test PIDs are gone before retrying.

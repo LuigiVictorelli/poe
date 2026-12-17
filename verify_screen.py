@@ -64,6 +64,17 @@ def choose_monitor(displays):
 
 
 @contextmanager
+def physical_pixels():
+    previous = user.SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)
+    if not previous:
+        raise c.WinError(c.get_last_error())
+    try:
+        yield
+    finally:
+        user.SetThreadDpiAwarenessContext(previous)
+
+
+@contextmanager
 def verification_monitor():
     displays = []
 
@@ -77,17 +88,36 @@ def verification_monitor():
                          bool(info.flags & MONITORINFOF_PRIMARY)))
         return True
 
-    previous = user.SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)
-    if not previous:
-        raise c.WinError(c.get_last_error())
-    try:
+    with physical_pixels():
         if not user.EnumDisplayMonitors(None, None, collect, 0):
             raise c.WinError(c.get_last_error())
         monitor = choose_monitor(displays)
         print("Verification monitor", tuple(monitor), "sole display" if len(displays) == 1 else "non-primary")
         yield monitor
-    finally:
-        user.SetThreadDpiAwarenessContext(previous)
+
+
+def position_shortcut_popups(x, y):
+    """Set the dialog owner and menu origin only in the temporary shortcut processes."""
+    import win32gui as gui
+    from hotkey import user as app
+
+    message_box = app.MessageBoxW
+    popup_menu = app.TrackPopupMenu
+
+    def show_dialog(owner, text, title, flags):
+        with physical_pixels():
+            anchor = gui.CreateWindow("STATIC", "", 0, x, y, 1, 1, 0, 0, 0, None)
+            try:
+                return message_box(w.HWND(anchor), text, title, flags)
+            finally:
+                gui.DestroyWindow(anchor)
+
+    def show_menu(menu, flags, cursor_x, cursor_y, reserved, owner, rect):
+        with physical_pixels():
+            return popup_menu(menu, flags, x, y, reserved, owner, rect)
+
+    app.MessageBoxW = show_dialog
+    app.TrackPopupMenu = show_menu
 
 
 def panel_bounds(client):
