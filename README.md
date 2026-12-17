@@ -4,20 +4,21 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#install-the-engine-in-a-fresh-checkout) before the first comparison.
 
-## Check an item beside PoE2
+## Check an item in PoE2
 
 1. Save your equipped gear, selected skill and weapon set in Path of Building 2. Save again when your gear changes. The overlay reads that save for each comparison.
 2. For follow-ups, run `codex login status`. If needed, run `codex login` and sign in with ChatGPT.
-3. Start the overlay with your save path. Use windowed or borderless mode in PoE2. Move the panel clear of your inventory.
+3. Use windowed or borderless mode in PoE2. Close any older version of Gear Check. Start the overlay with your save path. It starts hidden and allows one listener per Windows session.
 
    ```powershell
    python overlay.py "C:\Builds\My build.xml"
    ```
 
-4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**.
-5. To ask about the result, click the field below the verdict, type a question and press **Enter**. Click back into the game to compare the next item. Close the panel to stop capture.
+4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the translucent panel near the upper left of the game without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**.
+5. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
+6. Press **F9** alone in the game or panel to hide or show it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active. Click **Quit** to stop.
 
-The overlay passes Ctrl+C through to the game. It reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and copies owned by another process. When Windows reports no clipboard owner, the overlay relies on PoE2 focus and a fresh clipboard sequence. It cannot identify who wrote that text.
+Gear Check runs in its own process. It never hooks the game renderer. The keyboard listener passes Ctrl+C and F9 through unchanged. Gear Check reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and copies owned by another process. When Windows reports no clipboard owner, the overlay relies on PoE2 focus and a fresh clipboard sequence. It cannot identify who wrote that text.
 
 If you copy again before the overlay reads, only the latest copy is available. On a missed or busy copy, release the keys and copy the item again.
 
@@ -34,7 +35,7 @@ python -m pip install "Pillow>=12.1"
 python verify_overlay.py fixtures/stormweaver.xml --chat
 ```
 
-The replay passes Ctrl+C, a repeat and the releases to the same keyboard callback as the live overlay. A test adapter supplies the foreground game, clipboard sequence and recorded belt text. The test never sends keys or touches the system clipboard. It runs the real engine and captures only the overlay window. Check `.audit/verdict.png` for **BETTER**, Onslaught Tether and +86 effective hit pool. The two Codex turns appear in `.audit/chat.png` and `.audit/follow-up.png`. Omit `--chat` for a local check.
+The replay checks panel position, focus, F9 toggling and the verdict after a fresh Ctrl+C. It passes both shortcuts, repeats and releases to the same keyboard callback as the live overlay. A test adapter supplies the game bounds, foreground state, clipboard sequence and recorded belt text. The test never sends keys or touches the system clipboard. It runs the real engine and captures only the overlay window. Check `.audit/verdict.png` for **BETTER**, Onslaught Tether and +86 effective hit pool. The two Codex turns appear in `.audit/chat.png` and `.audit/follow-up.png`. Omit `--chat` for a local check.
 
 ## Compare your gear
 

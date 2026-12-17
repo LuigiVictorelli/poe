@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
+from ctypes import wintypes as w
 from pathlib import Path
 import subprocess
 from time import monotonic
@@ -10,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from chat import ask_codex, compare_item
 from compare import read_build
-from hotkey import CopyHook, Windows
+from hotkey import CopyHook, Windows, user
 
 
 NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
@@ -27,6 +28,54 @@ VERDICTS = {
 }
 
 
+GWL_EXSTYLE = -20
+WS_EX_NOACTIVATE = 0x08000000
+SWP_NOACTIVATE = 0x10
+SWP_SHOWWINDOW = 0x40
+HWND_TOPMOST = w.HWND(-1)
+
+
+class Panel:
+    def __init__(self, root, hook):
+        self.hook = hook
+        self.enabled = False
+        self.bounds = None
+        root.withdraw()
+        root.overrideredirect(True)
+        root.attributes("-alpha", 0.87, "-toolwindow", True)
+        root.update_idletasks()
+        hook.panel = int(root.frame(), 16)
+        self.hwnd = w.HWND(hook.panel)
+        style = user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
+        if not user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE):
+            raise OSError("Cannot set non-activating panel style")
+
+    def type_question(self, event):
+        if (self.bounds is None or not self.hook.windows.client(self.hook.panel)
+                or not user.SetForegroundWindow(self.hwnd)):
+            return "break"
+        event.widget.focus_set()
+
+    def sync(self, copied):
+        if self.hook.toggle:
+            self.hook.toggle = False
+            self.enabled = not self.enabled
+        if copied:
+            self.enabled = True
+        client = self.hook.windows.client(self.hook.panel) if self.enabled else None
+        if not client:
+            if self.bounds is not None:
+                user.ShowWindow(self.hwnd, 0)
+                self.bounds = None
+            return
+        x, y, width, height = client
+        margin = min(16, width // 32, height // 32)
+        bounds = (x + margin, y + margin, min(410, width - 2 * margin), min(520, height - 2 * margin))
+        if bounds != self.bounds:
+            if user.SetWindowPos(self.hwnd, HWND_TOPMOST, *bounds, SWP_NOACTIVATE | SWP_SHOWWINDOW):
+                self.bounds = bounds
+
+
 class Overlay:
     def __init__(self, root, build, hook):
         self.build = build
@@ -37,9 +86,7 @@ class Overlay:
         self.chat = ThreadPoolExecutor(max_workers=1)
         root.title("PoE2  |  Gear check")
         root.configure(bg=BACKGROUND)
-        root.attributes("-topmost", True)
-        root.geometry("430x590+24+64")
-        root.minsize(360, 360)
+        self.panel = Panel(root, hook)
         root.option_add("*Font", "{Segoe UI} 10")
         root.bind("<Destroy>", self.close)
         for widget in ("Entry", "Text"):
@@ -52,7 +99,9 @@ class Overlay:
             widget.pack(fill="x", padx=16)
             return widget
 
-        label("GEAR CHECK     /     POE2", GOLD, 11).pack_configure(pady=(14, 0))
+        quit_button = tk.Button(root, text="Quit", bg=PANEL, fg=INK, relief="flat", command=root.destroy)
+        quit_button.place(relx=1, x=-12, y=8, anchor="ne")
+        label("GEAR CHECK    /    F9 to hide", GOLD, 11).pack_configure(pady=(10, 0), padx=(16, 70))
         label(f"Saved build   ·   {build.stem}", MUTED)
         self.status = label("In PoE2, hover an item and press Ctrl+C.", INK)
         self.status.pack_configure(pady=(4, 10))
@@ -60,6 +109,7 @@ class Overlay:
                                   padx=15, pady=12, spacing2=2, state="disabled", cursor="arrow",
                                   height=1, width=1, selectbackground="#3a5367")
         self.transcript.pack(fill="both", expand=True, padx=12)
+        self.transcript.bind("<Button-1>", lambda event: "break")
         for tag, color in (("title", GOLD), ("meta", MUTED), ("error", "#ff9489"),
                            ("author", "#96caff"), *VERDICTS.values()):
             self.transcript.tag_configure(tag, foreground=color, spacing1=6,
@@ -70,6 +120,7 @@ class Overlay:
         bar.pack(fill="x", padx=12, pady=(10, 6))
         self.question = tk.Entry(bar, bg=PANEL, fg=INK, insertbackground=GOLD, relief="flat")
         self.question.pack(side="left", fill="x", expand=True, ipady=7)
+        self.question.bind("<Button-1>", self.panel.type_question)
         self.question.bind("<Return>", self.ask)
         self.send = tk.Button(bar, text="Ask Codex", bg=GOLD, fg=BACKGROUND, relief="flat",
                               padx=12, command=self.ask, state="disabled")
@@ -86,6 +137,7 @@ class Overlay:
 
     def tick(self):
         changed = False
+        item = None
         try:
             item = self.hook.take(monotonic())
             if item is not None:
@@ -94,6 +146,7 @@ class Overlay:
                 changed = True
         except OSError as error:
             self.status.configure(text=f"{error}. Press Ctrl+C again.")
+        self.panel.sync(copied=item is not None)
         for turn in self.turns:
             for key, job in list(turn.items()):
                 if isinstance(job, Future) and job.done():
@@ -139,8 +192,9 @@ class Overlay:
             line("Compare with equipped gear", "title")
             line("One clipboard read per Ctrl+C in Path of Exile 2. The comparison uses the gear saved in your build.")
             line("Ask a follow-up", "author")
-            line("After a verdict, type a question below and press Enter.")
+            line("Click the field below to type a question. Press Enter to send.")
         for turn in self.turns:
+            start = view.index("end-1c")
             if "question" in turn:
                 line("YOU", "meta")
                 line(turn["question"])
@@ -172,7 +226,10 @@ class Overlay:
                     if "not supported" in detail.lower():
                         line(detail, "meta")
         view.configure(state="disabled")
-        view.see("end")
+        if self.turns and "comparison" in self.turns[-1]:
+            view.yview(start)
+        else:
+            view.see("end")
         self.send.configure(state="normal" if ready and not pending else "disabled")
 
 

@@ -1,8 +1,10 @@
 import ctypes
+import os
 import unittest
 from unittest.mock import Mock, patch
 
-from hotkey import CopyHook, KeyEvent, Windows
+from hotkey import CopyHook, F9, KeyEvent, Windows
+from overlay import Panel
 
 
 class CopyTest(unittest.TestCase):
@@ -13,6 +15,17 @@ class CopyTest(unittest.TestCase):
         self.windows.forward.return_value = 7
         self.windows.read.return_value = "item"
         self.hook = CopyHook(self.windows)
+
+    @patch.object(CopyHook, "instance_name", f"Local\\GearCheckTest-{os.getpid()}")
+    @patch("hotkey.user")
+    def test_only_one_copy_listener_per_session(self, user):
+        with self.hook:
+            with self.assertRaisesRegex(OSError, "already running"):
+                with CopyHook(self.windows):
+                    self.fail("A second listener started")
+            user.SetWindowsHookExW.assert_called_once()
+        with CopyHook(self.windows):
+            self.assertEqual(user.SetWindowsHookExW.call_count, 2)
 
     def key(self, vk, up=False, flags=0):
         event = KeyEvent(vk, 0, flags, 0, 0)
@@ -30,6 +43,32 @@ class CopyTest(unittest.TestCase):
             self.assertIsNone(self.hook.take(float("inf")))
         self.assertEqual(self.windows.read.call_count, 2)
         self.assertEqual(self.windows.forward.call_count, 7)
+
+    def test_plain_f9_once_per_press_only_over_game_or_panel(self):
+        self.hook.panel = 99
+        self.windows.in_scope.return_value = False
+        self.key(F9)
+        self.windows.in_scope.return_value = True
+        self.key(F9)
+        self.key(F9, up=True)
+        for modifier in (0xA2, 0xA0, 0xA4, 0x5B):
+            self.key(modifier)
+            self.key(F9)
+            self.key(F9, up=True)
+            self.key(modifier, up=True)
+        self.key(F9, flags=16)
+        self.key(F9, flags=2)
+        self.windows.in_scope.assert_called_once_with(99)
+        self.assertFalse(self.hook.toggle)
+        self.key(F9)
+        self.key(F9, up=True, flags=16)
+        self.key(F9)
+        self.assertTrue(self.hook.toggle)
+        self.key(F9, up=True)
+        self.key(F9)
+        self.assertFalse(self.hook.toggle)
+        self.windows.sequence.assert_not_called()
+        self.windows.read.assert_not_called()
 
     def test_ignore_other_keys_modifiers_injected_and_other_apps(self):
         self.key(67)
@@ -64,6 +103,65 @@ class CopyTest(unittest.TestCase):
                 self.hook.take(float("inf"))
             self.assertIsNone(self.hook.take(float("inf")))
         self.windows.read.assert_called_once()
+
+
+class PanelTest(unittest.TestCase):
+    @patch("hotkey.user")
+    @patch("hotkey.is_game", side_effect=lambda hwnd: hwnd == 42)
+    def test_panel_keeps_game_bounds_but_cannot_arm_copy(self, is_game, user):
+        windows = Windows()
+        user.IsIconic.return_value = False
+
+        def client_rect(hwnd, pointer):
+            rect = ctypes.cast(pointer, ctypes.POINTER(ctypes.wintypes.RECT)).contents
+            rect.right, rect.bottom = 800, 600
+            return True
+
+        user.GetClientRect.side_effect = client_rect
+        user.GetForegroundWindow.return_value = 42
+        self.assertEqual(windows.client(99), (0, 0, 800, 600))
+        user.GetForegroundWindow.return_value = 99
+        self.assertTrue(windows.in_scope(99))
+        self.assertEqual(windows.client(99), (0, 0, 800, 600))
+        self.assertIsNone(windows.game())
+        user.IsIconic.return_value = True
+        self.assertIsNone(windows.client(99))
+        user.IsIconic.return_value = False
+        user.GetForegroundWindow.return_value = 123
+        self.assertFalse(windows.in_scope(99))
+        self.assertIsNone(windows.client(99))
+
+    @patch("overlay.user")
+    def test_copy_reveals_follows_and_only_entry_activates(self, user):
+        root = Mock()
+        root.frame.return_value = "0x123"
+        hook = CopyHook(Mock())
+        panel = Panel(root, hook)
+        hook.windows.client.return_value = -1000, 20, 900, 700
+        panel.sync(False)
+        user.SetWindowPos.assert_not_called()
+        panel.sync(True)
+        panel.sync(False)
+        user.SetWindowPos.assert_called_once()
+        self.assertEqual(user.SetWindowPos.call_args.args[2:], (-984, 36, 410, 520, 0x50))
+        hook.windows.client.return_value = 0, 0, 320, 480
+        panel.sync(False)
+        self.assertEqual(user.SetWindowPos.call_args.args[2:], (10, 10, 300, 460, 0x50))
+        user.SetForegroundWindow.assert_not_called()
+        event = Mock()
+        panel.type_question(event)
+        event.widget.focus_set.assert_called_once()
+        hook.windows.client.return_value = None
+        panel.sync(False)
+        user.ShowWindow.assert_called_once_with(panel.hwnd, 0)
+        hook.windows.client.return_value = 0, 0, 320, 480
+        panel.sync(False)
+        self.assertEqual(user.SetWindowPos.call_count, 3)
+        hook.toggle = True
+        panel.sync(False)
+        panel.sync(False)
+        self.assertIsNone(panel.bounds)
+        user.SetForegroundWindow.assert_called_once_with(panel.hwnd)
 
 
 class ClipboardTest(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes as c
+from ctypes import wintypes as w
 import json
 from pathlib import Path
 import time
@@ -9,11 +10,13 @@ import tkinter as tk
 
 from PIL import ImageGrab
 
-from hotkey import CopyHook, KeyEvent
+from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
 
 
 class Recording:
+    area = 20, 40, 1280, 720
+
     def __init__(self):
         self.sequence_number = 1
         self.reads = 0
@@ -21,6 +24,12 @@ class Recording:
 
     def game(self):
         return 42
+
+    def in_scope(self, panel):
+        return self.area is not None
+
+    def client(self, panel):
+        return self.area
 
     def sequence(self):
         return self.sequence_number
@@ -76,12 +85,55 @@ def main():
     try:
         overlay = Overlay(root, args.build, hook)
         root.update()
-        screenshot(overlay, folder / "ready.png")
-        for vk, up in [(162, False), (67, False), (67, False), (67, True), (162, True)]:
+
+        def key(vk, up=False):
             event = KeyEvent(vk, 0, 128 if up else 0, 0, 0)
             hook.callback(0, 0x101 if up else 0x100, c.addressof(event))
+
+        def check(bounds):
+            root.after(120, root.quit)
+            root.mainloop()
+            hwnd = overlay.panel.hwnd
+            if user.GetForegroundWindow() == hwnd.value:
+                raise RuntimeError("Gear Check took focus")
+            if bool(user.IsWindowVisible(hwnd)) != bool(bounds):
+                raise RuntimeError(f"Expected panel bounds {bounds}")
+            if bounds:
+                rect = w.RECT()
+                if not user.GetWindowRect(hwnd, c.byref(rect)):
+                    raise c.WinError(c.get_last_error())
+                actual = rect.left, rect.top, rect.right, rect.bottom
+                if actual != bounds:
+                    raise RuntimeError(f"Expected {bounds}, got {actual}")
+
+        def toggle():
+            key(F9)
+            key(F9)
+            key(F9, up=True)
+
+        check(None)
+        toggle()
+        check((36, 56, 446, 576))
+        screenshot(overlay, folder / "ready.png")
+        recording.area = 100, 90, 800, 480
+        check((115, 105, 525, 555))
+        recording.area = None
+        check(None)
+        toggle()
+        check(None)
+        recording.area = 20, 40, 1280, 720
+        check((36, 56, 446, 576))
+        toggle()
+        check(None)
+        for vk, up in [(162, False), (67, False), (67, False), (67, True), (162, True)]:
+            key(vk, up)
         recording.sequence_number += 1
         visible = wait_for(overlay, ["Havoc Strap", "BETTER", "Onslaught Tether", "+86"])
+        check((36, 56, 446, 576))
+        toggle()
+        check(None)
+        toggle()
+        check((36, 56, 446, 576))
         screenshot(overlay, folder / "verdict.png")
         if args.chat:
             overlay.question.insert(0, "Which belt wins? Include both names and the life gain in digits.")
@@ -94,8 +146,8 @@ def main():
             screenshot(overlay, folder / "follow-up.png")
         print(json.dumps(dict(build=str(args.build), reads=recording.reads, forwarded=recording.forwarded)))
         print(visible)
-        if recording.reads != 1 or recording.forwarded != 5 or visible.count("BETTER") != 1:
-            raise RuntimeError("Expected one read, five passed events and one verdict")
+        if recording.reads != 1 or recording.forwarded != 20 or visible.count("BETTER") != 1:
+            raise RuntimeError("Expected one read, twenty passed events and one verdict")
     finally:
         root.destroy()
 
