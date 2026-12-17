@@ -24,8 +24,6 @@ The recorded copy supplies the clipboard sequence and belt text. The real panel 
 This covers focus with generated input. It does not prove physical game input or clipboard ownership.
 If Windows denies access to the foreground thread, the check replays recorded game bounds and requires the original external window to keep focus.
 Report generated game activation and question focus separately as `verified-unreachable` with the Windows error. The remaining checks still run.
-For a separate resize and out-of-scope replay, run `python verify_overlay.py fixtures/stormweaver.xml`.
-Add `--chat` only for an authorized online check with a signed-in Codex CLI. It sends the fixture comparison and two questions to Codex.
 
 ## Launch and quit
 
@@ -41,3 +39,14 @@ The check uses the installer in a temporary desktop folder. For a hidden icon, i
 Both test launches share a unique mutex name.
 Only the test processes use that name. The helper cleans up its processes and temporary files on failure.
 A forced termination fails the check. Keep the failed log and confirm the recorded test PIDs are gone before retrying.
+
+## Resize and optional follow-ups
+
+After Doctor, run `python -B verify_overlay.py fixtures/stormweaver.xml` for the resize and out-of-scope replay.
+This replay writes directly to `.audit/`. Preserve previous images before repeating it.
+Check `ready.png`, `verdict.png` and `verdict-small.png`. Expect one clipboard read, 23 forwarded events and one **BETTER** verdict.
+
+After a comparison, type a question in the field and press Enter to send it.
+Add `--chat` to the replay command only for an authorized online check. It sends the fixture comparison and two questions to Codex.
+The Codex CLI must be signed in with ChatGPT and have access to `gpt-6.3-astra`.
+Check `.audit/chat.png` for both belt names and 36 life, then `.audit/follow-up.png` for the doubled gain of 72.

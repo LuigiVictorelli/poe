@@ -19,14 +19,16 @@ if (!(Test-Path $build)) { $build = "fixtures/stormweaver.xml" }
 
 Use the original when available. A fresh checkout uses the sanitized snapshot of the same character.
 If a requested original is absent, report that gap. Label the snapshot result separately.
-Each invocation starts its own Lua state and exits. No account, server or game client is required.
+Each `compare.py` invocation starts its own Lua state and exits. The local checks need no account, server or game client.
 
 ## Doctor
 
-Run this before each CLI journey and after any failure. Stop on a nonzero exit.
+Run this before each CLI journey and after any failure. In a fresh shell, set `$build` as in Launch first.
+Keep Doctor on the level 34 Stormweaver XML even when a comparison uses another fixture or an export code.
 
 ```powershell
 python -B verify.py --doctor $build
+if ($LASTEXITCODE) { throw "Doctor failed" }
 ```
 
 Expect `%LOCALAPPDATA%\poe\PoB2\v0.26.0` at commit `3d6df1a6600976d50131baa5698e606f31e51db5`, level 34 Stormweaver and the selected file.
@@ -34,7 +36,8 @@ Leave a mismatched checkout intact. See [engine installation](../../../README.md
 
 ## Drive
 
-Read the [feature map](features/README.md). Run both sections for full coverage.
+For full local coverage, run Gear Check and the CLI journeys in the [feature map](features/README.md).
+The stock check below covers the belt and armour swaps. Run the file, paste, JSON and invalid-input checks separately.
 
 ### Gear Check
 
@@ -77,7 +80,7 @@ if ($code -ne 0) { throw "Verification failed. See $proof" }
 
 Keep the command, build path, stdout, stderr, exit code and final PASS line.
 Require `UNUSABLE` for Honour Shroud on the saved build. The verdict must name level 63 and 54 Dexterity. The character has level 34 and 7 Dexterity.
-On a temporary copy where the equipped belt supplies 21 Dexterity, require `UNUSABLE` for Havoc Strap. The verdict must name Freezing Mark and its 28 Dexterity requirement.
+On a temporary copy where the equipped belt supplies 21 Dexterity, require `UNUSABLE` for Havoc Strap. The verdict must name Freezing Mark (28 Dexterity) and Support Gems (15 Dexterity). The swap leaves 7 Dexterity.
 Require an upgrade for Havoc Strap on the saved build and a downgrade on the copy without the staff's mana regeneration modifier.
 These two swaps must give +86 effective hit pool and +36 life. Only mana regeneration changes between their comparison stats.
 The verifier checks the stat tables, JSON snapshots, and every tooltip line against fresh stock PoB2 calculations. It checks the inputs for changes.

@@ -13,12 +13,14 @@ Run a JSON comparison with a wrong file or invalid piped input.
 
 ## Driving it with PowerShell
 
-Preconditions: Doctor passes. Check `$LASTEXITCODE` immediately after each command.
+After Doctor, capture stdout and stderr separately. Check `$LASTEXITCODE` immediately after each command.
+Require exit 2, empty stdout, no traceback and the indicated text on stderr.
 
-- **Build.** Run `python compare.py fixtures/upgrade.txt fixtures/belt.txt --json`. Expect a build error.
-- **Blank.** Run `"" | python compare.py $build --json`. Expect the missing item diagnostic.
-- **Malformed.** Run `"invalid" | python compare.py $build --json`. Expect a parse error.
+- **Build.** Run `python compare.py fixtures/upgrade.txt fixtures/belt.txt --json`. Expect `Expected a PoB2 XML build`.
+- **Blank.** Run `"" | python compare.py $build --json`. Expect `No item supplied`.
+- **Malformed.** Run `"invalid" | python compare.py $build --json`. Expect `PoB could not parse the item`.
 
 ## Gotchas
 
-Require exit 2, a diagnostic on stderr and no traceback or stdout. Run `python -m unittest -v test_compare.TooltipParity.test_invalid_inputs` to check the streams separately on the public fixtures.
+`python -m unittest -v test_compare.TooltipParity.test_invalid_inputs` checks exit 2, empty stdout and absence of a traceback.
+It uses Deadeye for the item errors and would pass with empty stderr. Check the messages above directly.
