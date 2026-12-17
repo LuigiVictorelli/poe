@@ -5,6 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from ctypes import wintypes as w
 from pathlib import Path
 import subprocess
+import sys
 from time import monotonic
 import tkinter as tk
 from tkinter import font
@@ -13,6 +14,8 @@ import xml.etree.ElementTree as ET
 from chat import ask_codex, compare_item
 from compare import RESISTS, ROWS, available, read_build
 from hotkey import CopyHook, Windows, user
+from tray import tray
+from workers import Workers
 
 
 NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
@@ -101,6 +104,7 @@ class Overlay:
         root.title("PoE2  |  Gear check")
         root.configure(bg=CLEAR)
         self.panel = Panel(root, hook)
+        self.workers = Workers()
         root.bind("<Destroy>", self.close)
         for widget in ("Entry", "Text"):
             for paste in ("<<Paste>>", "<<PasteSelection>>"):
@@ -110,7 +114,7 @@ class Overlay:
                     for name in ("frame", "belt", "crest", "ask")}
         self.canvas = tk.Canvas(root, bg=CLEAR, highlightthickness=0, borderwidth=0)
         self.canvas.place(relwidth=1, relheight=1)
-        self.canvas.tag_bind("close", "<Button-1>", lambda event: root.after_idle(root.destroy))
+        self.canvas.tag_bind("close", "<Button-1>", self.quit)
         self.canvas.tag_bind("close", "<Enter>", lambda event: self.canvas.configure(cursor="hand2"))
         self.canvas.tag_bind("close", "<Leave>", lambda event: self.canvas.configure(cursor="arrow"))
         self.transcript = tk.Text(root, bg=PANEL, fg=INK, relief="flat", wrap="word",
@@ -196,8 +200,13 @@ class Overlay:
         view.tag_configure("gain", foreground=GAIN)
         view.tag_configure("loss", foreground=LOSS)
 
+    def quit(self, event=None):
+        self.root.after_idle(self.root.destroy)
+
     def close(self, event):
         if event.widget is self.root:
+            self.root.after_cancel(self.next_tick)
+            self.workers.close()
             self.engine.shutdown(wait=False, cancel_futures=True)
             self.chat.shutdown(wait=False, cancel_futures=True)
 
@@ -207,7 +216,7 @@ class Overlay:
         try:
             item = self.hook.take(monotonic())
             if item is not None:
-                self.turns.append({"comparison": self.engine.submit(compare_item, self.build, item)})
+                self.turns.append({"comparison": self.engine.submit(compare_item, self.build, item, self.workers.run)})
                 self.status = None
                 changed = True
         except OSError as error:
@@ -231,7 +240,7 @@ class Overlay:
                     changed = True
         if changed and self.scale:
             self.render()
-        self.root.after(30, self.tick)
+        self.next_tick = self.root.after(30, self.tick)
 
     def ask(self, event=None):
         question = self.question.get().strip()
@@ -239,7 +248,7 @@ class Overlay:
             return
         history = [turn for turn in self.turns if "error" not in turn]
         self.question.delete(0, "end")
-        answer = self.chat.submit(ask_codex, history + [{"question": question}])
+        answer = self.chat.submit(ask_codex, history + [{"question": question}], self.workers.run)
         self.turns.append({"question": question, "answer": answer})
         self.render()
 
@@ -387,9 +396,13 @@ def main():
         read_build(args.build)
         with CopyHook(Windows()) as hook:
             root = tk.Tk()
-            Overlay(root, args.build, hook)
-            root.mainloop()
-    except (OSError, ValueError, ET.ParseError) as error:
+            overlay = Overlay(root, args.build, hook)
+            with tray(ASSETS / "icon.ico", args.build.stem, overlay.quit):
+                root.mainloop()
+    except (OSError, ValueError, ET.ParseError, tk.TclError) as error:
+        if sys.stderr is None:
+            user.MessageBoxW(None, str(error), "Gear Check", 0x10)
+            raise SystemExit(2) from error
         parser.error(str(error))
 
 
