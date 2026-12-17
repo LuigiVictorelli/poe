@@ -4,6 +4,7 @@ from time import monotonic
 
 WH_KEYBOARD_LL = 13
 CF_UNICODETEXT = 13
+ERROR_ALREADY_EXISTS = 183
 WM_KEYDOWN = 0x100
 WM_KEYUP = 0x101
 WM_SYSKEYUP = 0x105
@@ -29,6 +30,8 @@ user.GetClipboardOwner.restype = w.HWND
 user.GetClipboardData.restype = w.HANDLE
 user.GetClipboardSequenceNumber.restype = w.DWORD
 kernel.GetModuleHandleW.restype = w.HMODULE
+kernel.CreateMutexW.restype = w.HANDLE
+kernel.CloseHandle.argtypes = [w.HANDLE]
 kernel.GlobalLock.argtypes = [w.HGLOBAL]
 kernel.GlobalLock.restype = c.c_void_p
 kernel.GlobalSize.argtypes = [w.HGLOBAL]
@@ -42,17 +45,40 @@ def window_pid(hwnd):
     return pid.value
 
 
+def is_game(handle):
+    hwnd = w.HWND(handle)
+    name = c.create_unicode_buffer(128)
+    return (hwnd and user.GetClassNameW(hwnd, name, len(name)) and name.value == "POEWindowClass"
+            and user.GetWindowTextW(hwnd, name, len(name)) and name.value == "Path of Exile 2")
+
+
 class Windows:
     sequence = user.GetClipboardSequenceNumber
     forward = user.CallNextHookEx
+    target = None
 
     def game(self):
-        hwnd = w.HWND(user.GetForegroundWindow())
-        name = c.create_unicode_buffer(128)
-        if not hwnd or not user.GetClassNameW(hwnd, name, len(name)) or name.value != "POEWindowClass":
+        hwnd = user.GetForegroundWindow()
+        if is_game(hwnd):
+            return window_pid(hwnd)
+
+    def in_scope(self, panel):
+        foreground = user.GetForegroundWindow()
+        return bool(foreground and (foreground == panel or is_game(foreground)))
+
+    def client(self, panel):
+        foreground = user.GetForegroundWindow()
+        if foreground != panel:
+            self.target = foreground
+        if not is_game(self.target):
             return None
-        if user.GetWindowTextW(hwnd, name, len(name)) and name.value == "Path of Exile 2":
-            return window_pid(hwnd.value)
+        hwnd = w.HWND(self.target)
+        rect, origin = w.RECT(), w.POINT()
+        if (user.IsWindowVisible(hwnd) and not user.IsIconic(hwnd)
+                and user.GetClientRect(hwnd, c.byref(rect))
+                and user.ClientToScreen(hwnd, c.byref(origin))
+                and rect.right > 0 and rect.bottom > 0):
+            return origin.x, origin.y, rect.right, rect.bottom
 
     def read(self, pid, sequence):
         if not user.OpenClipboard(None):
@@ -79,23 +105,38 @@ class Windows:
 CTRL = {0xA2, 0xA3}
 OTHER_MODIFIERS = {0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C}
 C = ord("C")
+F9 = 0x78
 
 
 class CopyHook:
+    instance_name = r"Local\PoE2GearCheck"
+
     def __init__(self, windows):
         self.windows = windows
         self.down = set()
         self.pending = None
+        self.panel = None
+        self.toggle = False
         self.callback = HookProc(self._event)
 
     def __enter__(self):
-        self.handle = user.SetWindowsHookExW(WH_KEYBOARD_LL, self.callback, kernel.GetModuleHandleW(None), 0)
-        if not self.handle:
+        self.instance = kernel.CreateMutexW(None, False, self.instance_name)
+        if not self.instance:
             raise c.WinError(c.get_last_error())
+        try:
+            if c.get_last_error() == ERROR_ALREADY_EXISTS:
+                raise OSError("Gear Check is already running")
+            self.handle = user.SetWindowsHookExW(WH_KEYBOARD_LL, self.callback, kernel.GetModuleHandleW(None), 0)
+            if not self.handle:
+                raise c.WinError(c.get_last_error())
+        except OSError:
+            kernel.CloseHandle(self.instance)
+            raise
         return self
 
     def __exit__(self, *args):
         user.UnhookWindowsHookEx(self.handle)
+        kernel.CloseHandle(self.instance)
 
     def _event(self, code, message, address):
         if code == 0:
@@ -109,9 +150,13 @@ class CopyHook:
             self.down.discard(vk)
         elif vk in CTRL or vk in OTHER_MODIFIERS:
             self.down.add(vk)
-        elif vk == C and C not in self.down:
-            self.down.add(C)
-            if message == WM_KEYDOWN and self.down & CTRL and not self.down & OTHER_MODIFIERS:
+        elif vk in (C, F9) and vk not in self.down:
+            self.down.add(vk)
+            if message != WM_KEYDOWN or self.down & OTHER_MODIFIERS:
+                return
+            if vk == F9 and not self.down & CTRL and self.windows.in_scope(self.panel):
+                self.toggle = not self.toggle
+            elif vk == C and self.down & CTRL:
                 pid = self.windows.game()
                 if pid:
                     self.pending = monotonic() + 0.16, pid, self.windows.sequence()
