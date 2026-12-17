@@ -1,9 +1,9 @@
 ---
 name: verify-poe
-description: Verify the PoE2 item verdict CLI after changes to build loading, item parsing, requirements, ranking or output. Compare blocked and wearable Stormweaver swaps with stock Path of Building 2.
+description: Verify the PoE2 verdict CLI against stock Path of Building 2 and drive the Windows Gear Check overlay. Use for item or build changes, Reliquary, F9, focus, the red X, desktop shortcuts, single-instance launch, or tray Quit.
 ---
 
-# Verify the PoE2 CLI
+# Verify the PoE2 CLI and Gear Check
 
 ## Launch
 
@@ -23,7 +23,7 @@ Each invocation starts its own Lua state and exits. No account, server or game c
 
 ## Doctor
 
-Run this first when setup looks wrong. Stop on a nonzero exit.
+Run this before each CLI journey and after any failure. Stop on a nonzero exit.
 
 ```powershell
 python -B verify.py --doctor $build
@@ -34,7 +34,31 @@ Leave a mismatched checkout intact. See [engine installation](../../../README.md
 
 ## Drive
 
-Read the [feature map](features/README.md). Use a separate PowerShell session per run.
+Read the [feature map](features/README.md). Run both sections for full coverage.
+
+### Gear Check
+
+Use an unlocked Windows desktop with Explorer. The [overlay check](scripts/check_overlay.py) briefly brings a generated game window forward.
+It runs Doctor on the public fixture, drives one real panel, then opens a temporary desktop shortcut twice.
+Run serially. Never send keys to PoE2, replace an installed shortcut, or quit an existing listener.
+
+```powershell
+python -m pip install "Pillow>=12.1" pywin32 comtypes
+if ($LASTEXITCODE) { throw "Overlay dependencies failed" }
+$overlayProof = python -B .agents/skills/verify-poe/scripts/check_overlay.py
+$exit = $LASTEXITCODE
+Get-ChildItem $overlayProof
+Get-Content "$overlayProof/run.log" -Encoding utf8
+if ($exit) { throw "Overlay check incomplete. See $overlayProof" }
+```
+
+Check the [overlay evidence](features/overlay.md) after cleanup. Keep each printed `.audit/overlay-*` directory, even on failure.
+Record `verified-unreachable` only for a concrete external prerequisite. Name the affected steps, route attempted, and reason.
+Treat a wrong result or a timeout on a healthy desktop as a failure. After a failure, rerun the command in a fresh process.
+
+### Verdict CLI
+
+Use a separate PowerShell session per run.
 Capture the CLI and stock comparisons together.
 
 ```powershell
@@ -47,7 +71,7 @@ $code = $LASTEXITCODE
 if ($code -ne 0) { throw "Verification failed. See $proof" }
 ```
 
-## Evidence
+## CLI evidence
 
 Keep the command, build path, stdout, stderr, exit code and final PASS line.
 Require `UNUSABLE` for Honour Shroud on the saved build. The verdict must name level 63 and 54 Dexterity. The character has level 34 and 7 Dexterity.
@@ -57,7 +81,7 @@ These two swaps must give +86 effective hit pool and +36 life. Only mana regener
 The verifier checks the stat tables, JSON snapshots, and every tooltip line against fresh stock PoB2 calculations. It checks the inputs for changes.
 Report any warnings. For other journeys record each entry point separately. Run the real CLI with the pinned engine and no mocks.
 
-## Cleanup
+## CLI cleanup
 
 Run this after success or failure. The commands leave no running service or temporary build.
 Keep the shared engine and the transcript. Confirm the log still exists and ends with the recorded exit code.

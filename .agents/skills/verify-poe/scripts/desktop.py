@@ -1,0 +1,177 @@
+from contextlib import contextmanager
+import ctypes as c
+from ctypes import wintypes as w
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+
+import comtypes.client
+import win32api
+import win32event
+import win32gui as gui
+import win32process
+from win32com.client import Dispatch
+from win32com.shell import shell, shellcon
+
+from hotkey import CopyHook, window_pid
+from install import install
+
+uia = comtypes.client.GetModule("UIAutomationCore.dll")
+automation = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+
+
+def wait(description, probe):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        result = probe()
+        if result:
+            return result
+        time.sleep(.1)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def listener(name):
+    try:
+        handle = win32event.OpenMutex(0x100000, False, name)
+    except win32api.error as error:
+        if error.winerror == 2:
+            return False
+        raise
+    handle.Close()
+    return True
+
+
+def registered(tray):
+    class Identifier(c.Structure):
+        _fields_ = [("size", w.DWORD), ("hwnd", w.HWND), ("id", w.UINT), ("guid", c.c_byte * 16)]
+
+    icon = Identifier(c.sizeof(Identifier), tray, 1)
+    return c.windll.shell32.Shell_NotifyIconGetRect(c.byref(icon), c.byref(w.RECT())) >= 0
+
+
+@contextmanager
+def launch(link, expected=0):
+    result = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpFile=str(link), nShow=1)
+    process = result["hProcess"]
+    try:
+        pid = win32process.GetProcessId(process)
+        print("Opened", link, "PID", pid)
+        yield pid
+        if win32event.WaitForSingleObject(process, 8000):
+            raise RuntimeError(f"PID {pid} did not exit")
+        code = win32process.GetExitCodeProcess(process)
+        print("PID", pid, "exit", code)
+        if code != expected:
+            raise RuntimeError(f"Unexpected exit code {code}")
+    finally:
+        if win32event.WaitForSingleObject(process, 0):
+            print("Cleanup forced termination of", pid)
+            win32api.TerminateProcess(process, 1)
+            win32event.WaitForSingleObject(process, 5000)
+        process.Close()
+
+
+def window(pid, kind, title=None):
+    matches = []
+
+    def collect(hwnd, _):
+        if window_pid(hwnd) == pid and gui.GetClassName(hwnd) == kind:
+            if title is None or gui.GetWindowText(hwnd) == title:
+                matches.append(hwnd)
+
+    gui.EnumWindows(collect, None)
+    return matches[0] if matches else None
+
+
+def find(parent, prop, value):
+    element = automation.ElementFromHandle(parent)
+    return element.FindFirst(uia.TreeScope_Descendants, automation.CreatePropertyCondition(prop, value))
+
+
+def invoke(item):
+    item.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+
+
+def tray_quit(pid, tip):
+    bar = gui.FindWindow("Shell_TrayWnd", None)
+
+    def overflow():
+        return (gui.FindWindow("TopLevelWindowForOverflowXamlIsland", None)
+                or gui.FindWindow("NotifyIconOverflowWindow", None))
+
+    def icon():
+        for hwnd in (bar, overflow()):
+            if hwnd:
+                item = find(hwnd, uia.UIA_NamePropertyId, tip)
+                if item and not item.CurrentIsOffscreen:
+                    return item
+
+    def expanded():
+        hwnd = overflow()
+        return hwnd and gui.IsWindowVisible(hwnd)
+
+    button = find(bar, uia.UIA_ClassNamePropertyId, "SystemTray.NormalButton")
+    opened = False
+    try:
+        if not icon() and not expanded() and button and "hidden icons" in button.CurrentName.lower():
+            invoke(button)
+            opened = True
+        item = wait(f"Explorer icon {tip}", icon)
+        print("Explorer icon", item.CurrentName, item.CurrentClassName)
+        item.QueryInterface(uia.IUIAutomationElement3).ShowContextMenu()
+        menu = wait("Gear Check context menu", lambda: window(pid, "#32768"))
+        quit_item = wait("Quit", lambda: find(menu, uia.UIA_NamePropertyId, "Quit"))
+        print("Menu PID", pid, quit_item.CurrentName)
+        invoke(quit_item)
+    finally:
+        if opened:
+            time.sleep(.4)
+            if expanded():
+                invoke(button)
+                wait("Explorer overflow to close", lambda: not expanded())
+            print("Closed hidden icons")
+
+
+def check_desktop(build):
+    desktop = shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0)
+    with tempfile.TemporaryDirectory(prefix="GearCheck-", dir=desktop) as folder:
+        temp = Path(folder)
+        save = temp / (temp.name + ".xml")
+        shutil.copyfile(build, save)
+        link = install(save, temp)
+        shortcut = Dispatch("WScript.Shell").CreateShortcut(str(link))
+        print("Shortcut", shortcut.TargetPath, shortcut.Arguments, shortcut.WorkingDirectory)
+        if (Path(shortcut.TargetPath) != Path(sys.executable).with_name("pythonw.exe")
+                or shortcut.Arguments != f'"{Path.cwd() / "overlay.py"}" "{save}"'
+                or Path(shortcut.WorkingDirectory) != Path.cwd()):
+            raise RuntimeError("Unexpected shortcut target, build or working directory")
+        name = CopyHook.instance_name
+        if listener(name):
+            name += "-" + temp.name
+            print("Existing listener preserved. Test mutex", name)
+            (temp / "sitecustomize.py").write_text(
+                f"import hotkey\nhotkey.CopyHook.instance_name = {name!r}\n", encoding="utf-8")
+            os.environ["PYTHONPATH"] = os.pathsep.join([folder, str(Path.cwd())])
+        with launch(link) as pid:
+            tray = wait("tray owner", lambda: window(pid, "Static", "Gear Check"))
+            panel = wait("hidden panel", lambda: window(pid, "TkTopLevel", "PoE2  |  Gear check"))
+            print("Panel", panel, "tray owner", tray, "mutex", name)
+            if gui.IsWindowVisible(panel) or not listener(name):
+                raise RuntimeError("Expected a hidden panel and active listener")
+            with launch(link, 2) as second:
+                dialog = wait("second launch error", lambda: window(second, "#32770"))
+                message = wait("already running message", lambda: find(
+                    dialog, uia.UIA_NamePropertyId, "Gear Check is already running"))
+                print("Second launch", message.CurrentName)
+                invoke(find(dialog, uia.UIA_ControlTypePropertyId, uia.UIA_ButtonControlTypeId))
+            if not gui.IsWindow(panel) or not listener(name):
+                raise RuntimeError("Relaunch stopped the first instance")
+            wait("tray icon registration", lambda: registered(tray))
+            tray_quit(pid, f"Gear Check | {save.stem}")
+        wait("tray icon removal", lambda: not registered(tray))
+        if gui.IsWindow(panel) or gui.IsWindow(tray) or listener(name):
+            raise RuntimeError("Panel, tray owner or listener survived Quit")
+    print("Quit removed panel, tray icon, owner and listener. Temporary shortcut removed.")
