@@ -15,6 +15,24 @@ import overlay
 import tray
 
 
+@patch("tray.notify", return_value=True)
+def quit_from_tray(notify):
+    c.windll.kernel32.SetErrorMode(2)
+    root = tk.Tk()
+    hook = Mock(toggle=False)
+    hook.take.return_value = None
+    panel = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
+    with tray.tray(overlay.ASSETS / "icon.ico", "Stormweaver", panel.quit):
+        icon = c.cast(notify.call_args.args[1], c.POINTER(tray.Icon)).contents
+        window = c.c_void_p(icon.window)
+        with patch("tray.quit_selected", return_value=True):
+            click = threading.Thread(target=tray.user.SendMessageW,
+                                     args=(window, tray.WM_TRAY, 1, tray.WM_RBUTTONUP))
+            root.after_idle(click.start)
+            root.mainloop()
+            click.join()
+
+
 class DesktopTest(unittest.TestCase):
     def test_reinstall_with_spaces_and_accents(self):
         with tempfile.TemporaryDirectory(prefix="Gear Check á ") as temp:
@@ -47,6 +65,10 @@ class DesktopTest(unittest.TestCase):
             overlay.main()
         user.MessageBoxW.assert_called_once()
         self.assertIn("missing.xml", user.MessageBoxW.call_args.args[1])
+
+    def test_tray_quit_exits_mainloop_cleanly(self):
+        subprocess.run([sys.executable, "-B", "-c", "import test_desktop; test_desktop.quit_from_tray()"],
+                       check=True, timeout=10)
 
     @patch("tray.notify", return_value=True)
     def test_cancel_then_quit_during_comparison(self, notify):
