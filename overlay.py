@@ -36,6 +36,7 @@ VERDICTS = {
 
 
 GWL_EXSTYLE = -20
+WM_CLOSE = 0x0010
 WS_EX_NOACTIVATE = 0x08000000
 SWP_NOACTIVATE = 0x10
 SWP_SHOWWINDOW = 0x40
@@ -202,7 +203,7 @@ class Overlay:
         view.tag_configure("loss", foreground=LOSS)
 
     def quit(self, event=None):
-        self.root.after_idle(self.root.destroy)
+        user.PostMessageW(self.panel.hwnd, WM_CLOSE, 0, 0)
 
     def close(self, event):
         if event.widget is self.root:
