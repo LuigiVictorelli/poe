@@ -113,6 +113,8 @@ def main():
             hwnd = overlay.panel.hwnd
             if user.GetForegroundWindow() == hwnd.value:
                 raise RuntimeError("Gear Check took focus")
+            if not user.IsWindow(hwnd):
+                raise RuntimeError("Gear Check exited instead of hiding")
             if bool(user.IsWindowVisible(hwnd)) != bool(bounds):
                 raise RuntimeError(f"Expected panel bounds {bounds}")
             if bounds:
@@ -140,6 +142,11 @@ def main():
         toggle()
         check(None)
         recording.area = Recording.area
+        check(bounds)
+        overlay.canvas.event_generate("<Motion>", x=484, y=90)
+        overlay.canvas.event_generate("<Button-1>", x=484, y=90)
+        check(None)
+        toggle()
         check(bounds)
         toggle()
         check(None)
@@ -174,14 +181,8 @@ def main():
             screenshot(overlay, folder / "follow-up.png")
         print(json.dumps(dict(build=str(args.build), reads=recording.reads, forwarded=recording.forwarded)))
         print(visible)
-        if recording.reads != 1 or recording.forwarded != 20 or visible.count("BETTER") != 1:
-            raise RuntimeError("Expected one read, twenty passed events and one verdict")
-        overlay.canvas.event_generate("<Motion>", x=484, y=90)
-        overlay.canvas.event_generate("<Button-1>", x=484, y=90)
-        root.after(500, root.quit)
-        root.mainloop()
-        if user.IsWindow(overlay.panel.hwnd):
-            raise RuntimeError("The close button left the panel open")
+        if recording.reads != 1 or recording.forwarded != 23 or visible.count("BETTER") != 1:
+            raise RuntimeError("Expected one read, twenty-three passed events and one verdict")
     finally:
         if hook.panel is None or user.IsWindow(w.HWND(hook.panel)):
             root.destroy()
