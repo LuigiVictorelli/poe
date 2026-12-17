@@ -5,7 +5,7 @@ Require exit 0 and a final `PASS` for full coverage. Exit 1 means failure. Exit 
 
 ## Check window placement
 
-Find `Verification monitor` in `run.log`. Expect the non-primary work area. Only single-monitor CI can use the primary display.
+Find `Verification monitor` in `run.log`. Expect the non-primary work area. Use the primary display only when it is the sole monitor.
 The log gives left, top, right, and bottom in physical pixels. Coordinates can be negative.
 Check that each `GetWindowRect` fits inside the selected monitor, including the hidden panels, second launch dialog and Quit menu.
 The replay accepts only its generated game window on that monitor. The temporary shortcut ignores live game input.
