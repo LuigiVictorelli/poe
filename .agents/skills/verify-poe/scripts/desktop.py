@@ -135,7 +135,7 @@ def tray_quit(pid, tip):
             print("Closed hidden icons")
 
 
-def check_desktop(build):
+def check_desktop(build, monitor):
     desktop = shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0)
     with tempfile.TemporaryDirectory(prefix="GearCheck-", dir=desktop) as folder:
         temp = Path(folder)
@@ -161,14 +161,18 @@ def check_desktop(build):
             print("Panel", panel, "tray owner", tray, "mutex", name)
             if gui.IsWindowVisible(panel) or not listener(name):
                 raise RuntimeError("Expected a hidden panel and active listener")
+            monitor.place("Shortcut panel", panel)
             with launch(link, 2) as second:
-                dialog = wait("second launch error", lambda: window(second, "#32770"))
+                dialog = wait("second launch error", lambda: window(second, "#32770", "Gear Check"))
+                wait("visible second launch error", lambda: gui.IsWindowVisible(dialog))
+                monitor.place("Duplicate launch dialog", dialog)
                 message = wait("already running message", lambda: find(
                     dialog, uia.UIA_NamePropertyId, "Gear Check is already running"))
                 print("Second launch", message.CurrentName)
                 invoke(find(dialog, uia.UIA_ControlTypePropertyId, uia.UIA_ButtonControlTypeId))
             if not gui.IsWindow(panel) or not listener(name):
                 raise RuntimeError("Relaunch stopped the first instance")
+            monitor.check("Panel after relaunch", panel)
             wait("tray icon registration", lambda: registered(tray))
             tray_quit(pid, f"Gear Check | {save.stem}")
         wait("tray icon removal", lambda: not registered(tray))

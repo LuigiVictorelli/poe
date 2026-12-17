@@ -12,12 +12,12 @@ from PIL import ImageGrab
 
 from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
+from verify_screen import click_close, panel_bounds, verification_monitor
 
 
 class Recording:
-    area = 20, 40, 2560, 1440
-
-    def __init__(self):
+    def __init__(self, area):
+        self.area = area
         self.sequence_number = 1
         self.reads = 0
         self.forwarded = 0
@@ -94,13 +94,25 @@ def main():
     parser.add_argument("build", type=Path, default=Path("fixtures/stormweaver.xml"), nargs="?")
     parser.add_argument("--chat", action="store_true", help="also send a real question to Codex")
     args = parser.parse_args()
+    with verification_monitor() as monitor:
+        replay(args, monitor)
+
+
+def replay(args, monitor):
     folder = Path(".audit")
     folder.mkdir(exist_ok=True)
-    recording = Recording()
+    area = monitor.client(20, 40, 2560, 1440)
+    bounds = panel_bounds(area)
+    panel_height = bounds[3] - bounds[1]
+    small = monitor.client(100, 90, 800, min(480, panel_height - 1))
+    small_bounds = panel_bounds(small)
+    print("Recorded clients", area, small)
+    recording = Recording(area)
     hook = CopyHook(recording)
     root = tk.Tk()
     try:
         overlay = Overlay(root, args.build, hook)
+        monitor.place("Hidden panel", hook.panel)
         root.update()
 
         def key(vk, up=False):
@@ -117,13 +129,7 @@ def main():
                 raise RuntimeError("Gear Check exited instead of hiding")
             if bool(user.IsWindowVisible(hwnd)) != bool(bounds):
                 raise RuntimeError(f"Expected panel bounds {bounds}")
-            if bounds:
-                rect = w.RECT()
-                if not user.GetWindowRect(hwnd, c.byref(rect)):
-                    raise c.WinError(c.get_last_error())
-                actual = rect.left, rect.top, rect.right, rect.bottom
-                if actual != bounds:
-                    raise RuntimeError(f"Expected {bounds}, got {actual}")
+            monitor.check("Visible panel" if bounds else "Hidden panel", hook.panel, bounds)
 
         def toggle():
             key(F9)
@@ -132,20 +138,17 @@ def main():
 
         check(None)
         toggle()
-        bounds = (46, 116, 582, 842)
         check(bounds)
         screenshot(overlay, folder / "ready.png")
-        recording.area = 100, 90, 800, 480
-        check((126, 112, 448, 548))
+        recording.area = small
+        check(small_bounds)
         recording.area = None
         check(None)
         toggle()
         check(None)
-        recording.area = Recording.area
+        recording.area = area
         check(bounds)
-        root.update()
-        overlay.canvas.event_generate("<Motion>", x=484, y=90)
-        overlay.canvas.event_generate("<Button-1>", x=484, y=90)
+        click_close(overlay)
         check(None)
         toggle()
         check(bounds)
@@ -165,11 +168,11 @@ def main():
         check(bounds)
         screenshot(overlay, folder / "verdict.png")
         check_table(overlay)
-        recording.area = 100, 90, 800, 480
-        check((126, 112, 448, 548))
+        recording.area = small
+        check(small_bounds)
         screenshot(overlay, folder / "verdict-small.png")
         check_table(overlay)
-        recording.area = Recording.area
+        recording.area = area
         check(bounds)
         if args.chat:
             overlay.question.insert(0, "Which belt wins? Include both names and the life gain in digits.")

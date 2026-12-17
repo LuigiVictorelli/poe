@@ -18,7 +18,7 @@ def require(condition, message):
 
 
 @contextmanager
-def game_window():
+def game_window(monitor, area):
     import win32api
     import win32con
     import win32gui as gui
@@ -31,7 +31,7 @@ def game_window():
     game.lpfnWndProc = gui.DefWindowProc
     atom = gui.RegisterClass(game)
     hwnd = gui.CreateWindow(atom, "Path of Exile 2", win32con.WS_POPUP | win32con.WS_VISIBLE,
-                            0, 0, 960, 820, 0, 0, game.hInstance, None)
+                            *area, 0, 0, game.hInstance, None)
 
     def activate(target):
         current = win32api.GetCurrentThreadId()
@@ -43,6 +43,8 @@ def game_window():
             win32process.AttachThreadInput(current, other, False)
 
     try:
+        x, y, width, height = area
+        monitor.check("Generated game", hwnd, (x, y, x + width, y + height))
         try:
             if gui.GetForegroundWindow() != hwnd:
                 activate(hwnd)
@@ -63,19 +65,22 @@ def game_window():
             gui.UnregisterClass(atom, game.hInstance)
 
 
-def replay(proof):
+def replay(proof, monitor):
     import tkinter as tk
     import win32gui as gui
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
     from overlay import Overlay
     from verify_overlay import Recording, check_table, screenshot, wait_for
+    from verify_screen import click_close, panel_bounds
 
     class Game(Recording, Windows):
         game = Windows.game
         in_scope = Windows.in_scope
         client = Windows.client
 
-    recording = Game()
+    area = monitor.client(0, 0, 960, 820)
+    bounds = panel_bounds(area)
+    recording = Game(area)
     hook = CopyHook(recording)
 
     def press(*keys):
@@ -92,27 +97,25 @@ def replay(proof):
         foreground = gui.GetForegroundWindow()
         print(action, "panel", panel, "visible", gui.IsWindowVisible(panel), "foreground", foreground)
         require(gui.IsWindow(panel) and bool(gui.IsWindowVisible(panel)) == visible, action)
+        monitor.check(action, panel, bounds if visible else None)
         require(foreground == expected, f"Foreground changed during {action}")
-        if visible:
-            left, top, right, bottom = gui.GetWindowRect(panel)
-            print("Panel bounds", left, top, right, bottom)
-            require((left, top, right, bottom) == (26, 47, 562, 773), "Wrong Reliquary bounds")
 
     root = tk.Tk()
     try:
         app = Overlay(root, BUILD, hook)
-        root.update()
         panel = hook.panel
-        with game_window() as game:
+        monitor.place("Hidden panel", panel)
+        root.update()
+        with game_window(monitor, area) as game:
             if game:
                 require(recording.game() == window_pid(game), "Generated game is not foreground")
+                require(recording.client(panel) == area, f"Expected game client {area}")
                 expected = game
             else:
                 expected = gui.GetForegroundWindow()
                 require(expected and expected != panel, "No external foreground window")
-                print("Recorded game bounds, external foreground", expected)
-                hook.windows = recording = Recording()
-                recording.area = 0, 0, 960, 820
+                print("Recorded game bounds", area, "external foreground", expected)
+                hook.windows = recording = Recording(area)
             check("Startup", False)
             press(F9)
             check("F9 show", True)
@@ -128,8 +131,7 @@ def replay(proof):
             require(recording.reads == 1, f"Clipboard reads: {recording.reads}")
             screenshot(app, proof / "verdict.png")
             check_table(app)
-            for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
-                app.canvas.event_generate(event, x=484, y=90)
+            click_close(app)
             check("Red X", False)
             press(F9)
             check("F9 after red X", True)
@@ -141,6 +143,7 @@ def replay(proof):
             app.question.event_generate("<Button-1>", x=10, y=10)
             root.update()
             print("Question click foreground", gui.GetForegroundWindow())
+            monitor.check("Question click", panel, bounds)
             require(gui.GetForegroundWindow() == panel, "Question field did not take focus")
             gui.SetForegroundWindow(game)
             print("PASS generated game retained focus until question click")
@@ -156,24 +159,27 @@ def drive(proof, log):
         return 2
 
     import win32gui as gui
+    from verify_screen import verification_monitor
+
     if not gui.GetForegroundWindow():
         print("verified-unreachable: no foreground window for the panel or desktop launch")
         return 2
 
     doctor = [sys.executable, "-B", "verify.py", "--doctor", BUILD]
     subprocess.run(doctor, stdout=log, stderr=log, check=True)
-    generated = replay(proof)
-    for name in ("ready.png", "verdict.png", "reopened.png"):
-        require((proof / name).stat().st_size, f"Empty {name}")
-    print("PASS panel, F9 and red X")
+    with verification_monitor() as monitor:
+        generated = replay(proof, monitor)
+        for name in ("ready.png", "verdict.png", "reopened.png"):
+            require((proof / name).stat().st_size, f"Empty {name}")
+        print("PASS panel, F9 and red X")
 
-    if not gui.FindWindow("Shell_TrayWnd", None):
-        print("verified-unreachable: no Explorer taskbar for shortcut, relaunch and tray Quit")
-        return 2
+        if not gui.FindWindow("Shell_TrayWnd", None):
+            print("verified-unreachable: no Explorer taskbar for shortcut, relaunch and tray Quit")
+            return 2
 
-    from desktop import check_desktop
-    subprocess.run(doctor, stdout=log, stderr=log, check=True)
-    check_desktop(BUILD)
+        from desktop import check_desktop
+        subprocess.run(doctor, stdout=log, stderr=log, check=True)
+        check_desktop(BUILD, monitor)
     if not generated:
         print("PARTIAL: generated game activation and question focus unavailable")
         return 2

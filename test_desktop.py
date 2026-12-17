@@ -14,24 +14,27 @@ from hotkey import CopyHook, F9, KeyEvent
 from install import install
 import overlay
 import tray
+from verify_screen import click_close, panel_bounds, verification_monitor
 
 
 @patch("tray.notify", return_value=True)
 def quit_from_tray(notify):
     c.windll.kernel32.SetErrorMode(2)
-    root = tk.Tk()
-    hook = Mock(toggle=False)
-    hook.take.return_value = None
-    panel = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
-    with tray.tray(overlay.ASSETS / "icon.ico", "Stormweaver", panel.quit):
-        icon = c.cast(notify.call_args.args[1], c.POINTER(tray.Icon)).contents
-        window = c.c_void_p(icon.window)
-        with patch("tray.quit_selected", return_value=True):
-            click = threading.Thread(target=tray.user.SendMessageW,
-                                     args=(window, tray.WM_TRAY, 1, tray.WM_RBUTTONUP))
-            root.after_idle(click.start)
-            root.mainloop()
-            click.join()
+    with verification_monitor() as monitor:
+        root = tk.Tk()
+        hook = Mock(toggle=False)
+        hook.take.return_value = None
+        panel = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
+        monitor.place("Tray Quit panel", hook.panel)
+        with tray.tray(overlay.ASSETS / "icon.ico", "Stormweaver", panel.quit):
+            icon = c.cast(notify.call_args.args[1], c.POINTER(tray.Icon)).contents
+            window = c.c_void_p(icon.window)
+            with patch("tray.quit_selected", return_value=True):
+                click = threading.Thread(target=tray.user.SendMessageW,
+                                         args=(window, tray.WM_TRAY, 1, tray.WM_RBUTTONUP))
+                root.after_idle(click.start)
+                root.mainloop()
+                click.join()
 
 
 class DesktopTest(unittest.TestCase):
@@ -72,9 +75,10 @@ class DesktopTest(unittest.TestCase):
                        check=True, timeout=10)
 
     def test_close_hides_until_f9(self):
+        monitor = self.enterContext(verification_monitor())
         root = tk.Tk()
         windows = Mock()
-        windows.client.return_value = 0, 0, 1920, 1080
+        windows.client.return_value = monitor.client(0, 0, 1920, 1080)
         windows.forward.return_value = 0
         hook = CopyHook(windows)
         app = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
@@ -85,6 +89,7 @@ class DesktopTest(unittest.TestCase):
             root.mainloop()
             self.assertTrue(overlay.user.IsWindow(hwnd))
             self.assertEqual(bool(overlay.user.IsWindowVisible(hwnd)), visible)
+            monitor.check("F9 panel", hook.panel, panel_bounds(windows.client.return_value) if visible else None)
 
         def show():
             for message in (0x100, 0x101):
@@ -93,10 +98,13 @@ class DesktopTest(unittest.TestCase):
             check(True)
 
         try:
+            monitor.place("Hidden panel", hook.panel)
             show()
-            root.update()
-            app.canvas.event_generate("<Motion>", x=484, y=90)
-            app.canvas.event_generate("<Button-1>", x=484, y=90)
+            click_close(app)
+            check(False)
+            windows.client.return_value = monitor.client(100, 90, 800, 480)
+            show()
+            click_close(app)
             check(False)
             show()
             overlay.user.PostMessageW(hwnd, overlay.WM_CLOSE, 0, 0)
@@ -108,10 +116,12 @@ class DesktopTest(unittest.TestCase):
 
     @patch("tray.notify", return_value=True)
     def test_cancel_then_quit_during_comparison(self, notify):
+        monitor = self.enterContext(verification_monitor())
         root = tk.Tk()
         hook = Mock(toggle=False)
         hook.take.return_value = None
         panel = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
+        monitor.place("Comparison panel", hook.panel)
         started = threading.Event()
         original = subprocess.Popen
 
