@@ -7,21 +7,37 @@ import tempfile
 import unittest
 import zlib
 
-from compare import rank, verdict
+from compare import Engine, rank, read_build, read_item, verdict
 
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "fixtures/deadeye.xml"
 STORMWEAVER = ROOT / "fixtures/stormweaver.xml"
 DEFENCES = ("Life", "EnergyShield", "FireResist", "ColdResist", "LightningResist", "ChaosResist")
+_engine = None
+
+
+def engine():
+    global _engine
+    if _engine is None:
+        _engine = Engine().__enter__()
+    return _engine
+
+
+def tearDownModule():
+    global _engine
+    if _engine is not None:
+        _engine.close()
+        _engine = None
 
 
 def compare(item, build=BUILD, *, pipe=False):
     path = ROOT / "fixtures" / item
-    cmd = [sys.executable, "compare.py", str(build), "--json"]
     if not pipe:
-        cmd.append(str(path))
-    output = subprocess.run(cmd, cwd=ROOT, input=path.read_bytes() if pipe else b"",
+        result = engine().compare(read_build(Path(build)), read_item(path))
+        return json.loads(json.dumps(result))
+    cmd = [sys.executable, "compare.py", str(build), "--json"]
+    output = subprocess.run(cmd, cwd=ROOT, input=path.read_bytes(),
                             stdout=subprocess.PIPE, check=True)
     return json.loads(output.stdout)
 
