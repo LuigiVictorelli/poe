@@ -6,3 +6,6 @@ builds/
 *.pem
 *.key
 __pycache__/
+build_profile.json
+local_settings.json
+oauth.bin
