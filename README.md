@@ -20,8 +20,8 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#insta
 
 4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel near the upper left of the game without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
 5. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
-6. Press **F9** alone in the game or panel to hide or show it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active.
-7. To stop Gear Check, right-click its tray icon and choose **Quit**, or click the red **×** on the panel. Both cancel any comparison or Codex request in progress.
+6. Click the red **×** to hide the panel. Press **F9** alone in the game or panel to show or hide it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active.
+7. To stop Gear Check, right-click its tray icon and choose **Quit**. This cancels any comparison or Codex request in progress.
 
 Reliquary uses original decorations in `assets/` and Windows system fonts. Keep the assets folder beside `overlay.py`.
 

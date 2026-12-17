@@ -107,6 +107,8 @@ class Overlay:
         root.configure(bg=CLEAR)
         self.panel = Panel(root, hook)
         self.workers = Workers()
+        self.quitting = False
+        root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<Destroy>", self.close)
         for widget in ("Entry", "Text"):
             for paste in ("<<Paste>>", "<<PasteSelection>>"):
@@ -116,7 +118,7 @@ class Overlay:
                     for name in ("frame", "belt", "crest", "ask")}
         self.canvas = tk.Canvas(root, bg=CLEAR, highlightthickness=0, borderwidth=0)
         self.canvas.place(relwidth=1, relheight=1)
-        self.canvas.tag_bind("close", "<Button-1>", self.quit)
+        self.canvas.tag_bind("close", "<Button-1>", self.close_window)
         self.canvas.tag_bind("close", "<Enter>", lambda event: self.canvas.configure(cursor="hand2"))
         self.canvas.tag_bind("close", "<Leave>", lambda event: self.canvas.configure(cursor="arrow"))
         self.transcript = tk.Text(root, bg=PANEL, fg=INK, relief="flat", wrap="word",
@@ -202,8 +204,15 @@ class Overlay:
         view.tag_configure("gain", foreground=GAIN)
         view.tag_configure("loss", foreground=LOSS)
 
-    def quit(self, event=None):
+    def quit(self):
+        self.quitting = True
         user.PostMessageW(self.panel.hwnd, WM_CLOSE, 0, 0)
+
+    def close_window(self, event=None):
+        if self.quitting:
+            self.root.destroy()
+        else:
+            self.panel.enabled = False
 
     def close(self, event):
         if event.widget is self.root:

@@ -10,6 +10,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import Mock, patch
 
+from hotkey import CopyHook, F9, KeyEvent
 from install import install
 import overlay
 import tray
@@ -69,6 +70,41 @@ class DesktopTest(unittest.TestCase):
     def test_tray_quit_exits_mainloop_cleanly(self):
         subprocess.run([sys.executable, "-B", "-c", "import test_desktop; test_desktop.quit_from_tray()"],
                        check=True, timeout=10)
+
+    def test_close_hides_until_f9(self):
+        root = tk.Tk()
+        windows = Mock()
+        windows.client.return_value = 0, 0, 1920, 1080
+        windows.forward.return_value = 0
+        hook = CopyHook(windows)
+        app = overlay.Overlay(root, Path("fixtures/stormweaver.xml"), hook)
+        hwnd = app.panel.hwnd
+
+        def check(visible):
+            root.after(100, root.quit)
+            root.mainloop()
+            self.assertTrue(overlay.user.IsWindow(hwnd))
+            self.assertEqual(bool(overlay.user.IsWindowVisible(hwnd)), visible)
+
+        def show():
+            for message in (0x100, 0x101):
+                key = KeyEvent(F9)
+                hook.callback(0, message, c.addressof(key))
+            check(True)
+
+        try:
+            show()
+            root.update()
+            app.canvas.event_generate("<Motion>", x=484, y=90)
+            app.canvas.event_generate("<Button-1>", x=484, y=90)
+            check(False)
+            show()
+            overlay.user.PostMessageW(hwnd, overlay.WM_CLOSE, 0, 0)
+            check(False)
+            show()
+        finally:
+            if overlay.user.IsWindow(hwnd):
+                root.destroy()
 
     @patch("tray.notify", return_value=True)
     def test_cancel_then_quit_during_comparison(self, notify):
