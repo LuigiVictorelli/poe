@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from time import time
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -36,7 +37,7 @@ class PoEApiTest(unittest.TestCase):
         return self.settings.read_bytes()
 
     def test_use_saved_login_and_retry_a_401_once_with_rotated_credentials(self):
-        before = self.save(4102444800)
+        before = self.save(int(time()) + 600)
         rotated = response(200, access_token="new-access", refresh_token="new-refresh", expires_in=3600)
         self.assertEqual(self.get(response(401), rotated, self.character)["level"], 43)
         first, refresh, retry = self.connection.request.call_args_list
@@ -56,6 +57,14 @@ class PoEApiTest(unittest.TestCase):
         self.save(1)
         self.get(response(200, access_token="new", expires_in=3600), self.character)
         self.assertEqual(self.connection.request.call_args_list[0].args[:2], ("POST", "/oauth/token"))
+
+    def test_newer_pob_login_precedes_cached_tokens(self):
+        self.save(1)
+        self.get(response(200, access_token="cached", refresh_token="cached-refresh", expires_in=3600),
+                 self.character)
+        self.save("4102444800.0")
+        self.get(self.character)
+        self.assertEqual(self.connection.request.call_args.args[3]["Authorization"], "Bearer old")
 
     def test_login_validates_state_and_uses_pkce_without_logging_the_code(self):
         def redirect():

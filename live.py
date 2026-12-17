@@ -1,5 +1,3 @@
-"""Schedule log reads and PoB2 imports without blocking the overlay."""
-
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from enum import Enum, auto
@@ -7,8 +5,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+from typing import NotRequired, TypedDict
 import xml.etree.ElementTree as ET
 
 from client_log import ClientLog, LiveState
@@ -22,7 +22,7 @@ def parse_source(parser, *, default=None):
     source.add_argument("--live", metavar="NAME", help="sync this PoE2 character instead of reading a saved build")
     parser.add_argument("--client-log", type=Path, help="override automatic PoE2 Client.txt discovery with --live")
     args = parser.parse_args()
-    if args.live is not None and not args.live.strip():
+    if args.live is not None and not re.fullmatch(r"\w+", args.live):
         parser.error("--live needs a character name")
     if not args.live:
         if args.client_log:
@@ -40,8 +40,16 @@ def build_path(name):
     return folder / f"{key}.xml"
 
 
-def sync(name, interactive):
-    """Run in a short-lived worker. Only status and level go back to Tk."""
+class Imported(TypedDict):
+    level: int
+
+
+class SyncError(TypedDict):
+    error: str
+    retry: NotRequired[int | None]
+
+
+def sync(name, interactive) -> Imported | SyncError:
     try:
         path = build_path(name)
         character = download(name, settings_path(), path.parent / "oauth.bin", interactive=interactive)
@@ -71,6 +79,7 @@ class LiveGear:
         self.reading = self.syncing = None
         self.next_read = self.next_sync = 0
         self.pending = Refresh.INTERACTIVE
+        self.paused = False
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -79,7 +88,11 @@ class LiveGear:
         self.pending = Refresh.INTERACTIVE
         self.error = None
 
-    def _sync(self, request):
+    @property
+    def ready(self):
+        return self.synced_level is not None and not self.syncing and (not self.pending or bool(self.error))
+
+    def _sync(self, request) -> Imported | SyncError:
         command = [sys.executable, "-B", Path(__file__).resolve()]
         payload = json.dumps([self.name, request is Refresh.INTERACTIVE]).encode()
         result = self.run(command, input=payload, timeout=180)
@@ -94,7 +107,7 @@ class LiveGear:
                 self.log_error = False
                 if event:
                     self.state = event
-                    if self.next_read:
+                    if self.next_read and not self.paused:
                         self.pending = self.pending or Refresh.AUTOMATIC
             except OSError:
                 self.log_error = True
@@ -110,8 +123,11 @@ class LiveGear:
                 result = {"error": "Sync failed. Click Refresh."}
             self.syncing = None
             self.error = result.get("error")
+            self.paused = result.get("retry", 0) is None
             if not self.error:
                 self.synced_level = result["level"]
+            elif self.paused and self.pending is Refresh.AUTOMATIC:
+                self.pending = None
             elif result.get("retry"):
                 self.next_sync = max(self.next_sync, now + result["retry"])
                 self.pending = self.pending or Refresh.AUTOMATIC

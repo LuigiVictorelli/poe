@@ -42,9 +42,11 @@ Comparisons run locally. Gear Check never sends game input, reads game memory or
 
 ### Use live gear
 
-Start Gear Check with `python overlay.py --live Example` or use the live shortcut. Gear Check reads the PoB2 login in your Windows Documents folder under `Path of Building (PoE2)\Settings.xml`. If needed, approve the PoB2 login in the browser once. The callback uses localhost ports 49082 through 49084. Click **Refresh** to retry a cancelled login.
+Start Gear Check with `python overlay.py --live Example` or use the live shortcut. Gear Check checks the PoB2 login in your Windows Documents folder under `Path of Building (PoE2)\Settings.xml` and its own encrypted cache. It tries the login with the later expiry first. If needed, approve the PoB2 login in the browser once. The callback uses localhost ports 49082 through 49084. If sign-in fails, zone tracking continues. Click **Refresh** to retry.
 
-Gear Check requests the named character from the PoE2 API at startup, on zone entry and when that character levels up. Click **Refresh** after changing equipment in place. Gear Check combines pending requests and waits at least ten seconds between starts. The API can lag behind the game. **Stale** means the last refresh failed and comparisons still use the last successful import from this session. Before the first successful import, Gear Check holds the latest copied item.
+Gear Check requests the named character from the PoE2 API at startup, on zone entry and when that character levels up. Click **Refresh** after changing equipment in place. Gear Check combines pending requests and waits at least ten seconds between starts. During a refresh, it holds the latest copied item for comparison against the new gear.
+
+The API can lag behind the game. **Stale** means the last refresh failed. Comparisons use the last successful import from this session. If the first import fails, click **Refresh** to retry.
 
 The header shows your character level and the current zone ID with its area level. **Stage** keeps the last combat area when you enter town or a hideout. Gear Check looks for `logs\Client.txt` in Steam libraries and standard standalone installs. It checks the last 512 KiB at startup and follows new English system records. It ignores chat and other characters' level-ups. Zone records belong to the game client, so restart with the right `--live` name if you switch characters.
 

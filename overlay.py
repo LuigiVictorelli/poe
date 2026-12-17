@@ -290,11 +290,12 @@ class Overlay:
         view.tag_configure("replacement", justify="center", font=self.face(21),
                            spacing1=px(12), spacing3=px(13))
         view.tag_configure("gold", foreground=GOLD)
+        padding = px(4 if self.live else 5)
         for tag, bg, size in (("heading", PANEL, 17), ("first", "#222815", 20), ("negative", "#311b13", 20),
                               ("odd", "#1e1914", 20), ("even", "#130f0c", 20)):
             view.tag_configure(tag, background=bg, foreground=GOLD if tag == "heading" else INK,
                                font=self.face(size), lmargin1=px(17), rmargin=px(10),
-                               spacing1=px(5), spacing3=px(5),
+                               spacing1=padding, spacing3=padding,
                                tabs=(px(273), "right", px(353), "right", px(457), "right"))
         view.tag_configure("old", foreground=MUTED)
         view.tag_configure("gain", foreground=GAIN)
@@ -335,7 +336,7 @@ class Overlay:
             self.waiting_item = item
             self.status = "Waiting for live gear"
             changed = True
-        if self.waiting_item is not None and (not self.live or self.live.synced_level):
+        if self.waiting_item is not None and (not self.live or self.live.ready):
             job = self.engine.submit(compare_item, self.build, self.waiting_item, self.workers.run)
             self.turns.append({"comparison": job})
             self.waiting_item = self.status = None
@@ -481,7 +482,7 @@ class Overlay:
             else:
                 result = turn["comparison"]
                 build = f"{result['ascendancy']} · {result['skill']}"
-                if self.live or turn is not self.turns[-1]:
+                if turn is not self.turns[-1]:
                     line(build, "meta")
                 for swap in result["comparisons"]:
                     self.header(result["item"], swap)
@@ -493,6 +494,8 @@ class Overlay:
                     for factor in swap["factors"]:
                         if factor != swap["reason"]:
                             line(factor)
+                if self.live and turn is self.turns[-1]:
+                    line(build, "meta")
                 for warning in result["warnings"]:
                     line(warning, "meta")
                 for detail in result["tooltip"]:

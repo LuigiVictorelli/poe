@@ -22,7 +22,8 @@ class SourceTest(unittest.TestCase):
     def test_sources_are_mutually_exclusive(self):
         self.assertEqual(self.parse("build.txt").build, Path("build.txt"))
         self.assertEqual(self.parse(default=Path("build.xml")).build, Path("build.xml"))
-        for args in ((), ("--live", ""), ("build.xml", "--live", "Example"), ("build.xml", "--client-log", "log")):
+        for args in ((), ("--live", ""), ("--live", "../Other"), ("build.xml", "--live", "Example"),
+                     ("build.xml", "--client-log", "log")):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 self.parse(*args)
 
@@ -111,6 +112,28 @@ class LiveTest(unittest.TestCase):
         self.settle(80)
         self.assertEqual(self.requests[2:], [["Example", False]])
 
+    def test_copy_waits_for_refresh_and_can_use_last_good_gear_on_failure(self):
+        self.assertFalse(self.live.ready)
+        self.settle(0)
+        self.assertTrue(self.live.ready)
+        self.live.refresh()
+        self.assertFalse(self.live.ready)
+        self.reply = {"error": "Offline"}
+        self.live.tick(10)
+        self.assertFalse(self.live.ready)
+        self.settle(10)
+        self.assertTrue(self.live.ready)
+        self.assertIn("Stale", self.live.labels()[0])
+
+    def test_level_and_zone_each_trigger_a_refresh(self):
+        self.settle(0)
+        for now, record in ((10, LEVEL), (20, AREA.replace("G3_town", "G3_12"))):
+            with self.log.open("a") as log:
+                log.write(record + "\n")
+            self.settle(now)
+            self.settle(now)
+        self.assertEqual(self.requests, [["Example", True], ["Example", False], ["Example", False]])
+
     def test_missing_log_keeps_gear_sync_available(self):
         self.log.rename(self.root / "old")
         self.live.tick(0)
@@ -120,6 +143,20 @@ class LiveTest(unittest.TestCase):
         self.live.tick(1)
         self.assertIn("manual refresh", self.live.labels()[1])
         self.assertEqual(self.live.synced_level, 42)
+
+    def test_login_needed_pauses_sync_but_keeps_tracking_until_manual_retry(self):
+        self.reply = {"error": "Login needed.", "retry": None}
+        self.settle(0)
+        with self.log.open("a") as log:
+            log.write(LEVEL + "\n")
+        self.settle(30)
+        self.assertEqual(self.live.state.level, 43)
+        self.assertEqual(self.requests, [["Example", True]])
+        self.reply = {"level": 43}
+        self.live.refresh()
+        self.settle(31)
+        self.assertTrue(self.live.ready)
+        self.assertEqual(self.requests, [["Example", True], ["Example", True]])
 
     def test_separate_local_files_and_redacted_errors(self):
         with patch.dict("os.environ", LOCALAPPDATA=str(self.root)), patch("live.settings_path"), \

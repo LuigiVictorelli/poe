@@ -1,5 +1,3 @@
-"""PoB2's OAuth flow and read-only PoE2 character endpoint."""
-
 import base64
 import ctypes as c
 from dataclasses import dataclass
@@ -65,10 +63,11 @@ def saved_tokens(settings, cache):
         pass
     try:
         accounts = ET.parse(settings).find("Accounts")
-        if accounts is not None and accounts.get("lastToken") and accounts.get("lastRefreshToken"):
-            yield Tokens(accounts.get("lastToken"), accounts.get("lastRefreshToken"),
-                         int(accounts.get("tokenExpiry") or 0))
-    except (OSError, ET.ParseError, ValueError):
+        if accounts is not None and accounts.get("lastToken"):
+            expiry = accounts.get("tokenExpiry", "")
+            yield Tokens(accounts.get("lastToken"), accounts.get("lastRefreshToken", ""),
+                         int(float(expiry)) if expiry not in ("", "nil") else 0)
+    except (OSError, ET.ParseError, ValueError, OverflowError):
         pass
 
 
@@ -122,7 +121,7 @@ def authorize():
             server.timeout = remaining
             server.handle_request()
     if not code:
-        raise ApiError("Login cancelled. Click Refresh.")
+        raise ApiError("Login cancelled. Click Refresh.", retry_after=None)
     return dict(grant_type="authorization_code", code=code, code_verifier=verifier,
                 redirect_uri=redirect, scope=SCOPE)
 
@@ -147,7 +146,7 @@ def request(*, grant=None, name=None, token=None):
             retry = response.getheader("Retry-After", "")
             raise ApiError("PoE2 rate limit.", int(retry) if retry.isdecimal() else 60)
         if response.status == 404:
-            raise ApiError("Character not found.")
+            raise ApiError("Character not found.", retry_after=None)
         if response.status != 200:
             raise ApiError(f"PoE2 request failed ({response.status}).")
         return json.loads(response.read())
@@ -164,10 +163,11 @@ def access_tokens(settings, cache, interactive):
             write_atomic(cache, protect(json.dumps([tokens.access, tokens.refresh, tokens.expires]).encode()))
             yield tokens.access
 
-    for tokens in saved_tokens(settings, cache):
-        if tokens.expires > time() + 30:
+    for tokens in sorted(saved_tokens(settings, cache), key=lambda t: t.expires, reverse=True):
+        if not tokens.expires or tokens.expires > time() + 30:
             yield tokens.access
-        yield from exchange(dict(grant_type="refresh_token", refresh_token=tokens.refresh))
+        if tokens.refresh:
+            yield from exchange(dict(grant_type="refresh_token", refresh_token=tokens.refresh))
     if interactive:
         yield from exchange(authorize())
 
@@ -183,4 +183,4 @@ def download(name, settings, cache, *, interactive):
                 return character
     except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
         raise ApiError("PoE2 sync failed. Click Refresh.") from None
-    raise ApiError("Login needed. Click Refresh.")
+    raise ApiError("Login needed. Click Refresh.", retry_after=None)

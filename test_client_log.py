@@ -51,6 +51,17 @@ class ClientLogTest(unittest.TestCase):
         self.append(LEVEL.replace("43", "45"))
         self.assertEqual(self.log.poll().level, 45)
 
+    def test_chat_party_and_replayed_levels_cannot_change_progress(self):
+        self.append(LEVEL)
+        self.assertEqual(self.log.poll(), LiveState(level=43))
+        self.append(LEVEL, LEVEL.replace("level 43", "level 41"),
+                    LEVEL.replace("Example", "Friend").replace("43", "51"),
+                    LEVEL.replace(": Example", "#Player: : Example").replace("43", "99"),
+                    LEVEL.split(" : ")[0] + " @From Friend: " + AREA)
+        self.assertIsNone(self.log.poll())
+        self.append(LEVEL.replace("level 43", "level 44"))
+        self.assertEqual(self.log.poll(), LiveState(level=44))
+
     def test_discover_nondefault_steam_library(self):
         steam = self.root / "Steam"
         library = self.root / "Games"

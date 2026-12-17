@@ -1,5 +1,3 @@
-"""Follow complete PoE2 system records in the local Client.txt."""
-
 from dataclasses import dataclass, replace
 import os
 from pathlib import Path
@@ -84,7 +82,9 @@ class ClientLog:
                     self.state = replace(self.state, zone=zone, stage=self.state.stage if safe else zone)
                 elif match := LEVEL.fullmatch(record):
                     level = int(match[2])
-                    if match[1].decode("utf-8", "replace").casefold() != self.name or not 1 <= level <= 100:
+                    if match[1].decode("utf-8", "replace").casefold() != self.name:
+                        continue
+                    if not (self.state.level or 0) < level <= 100:
                         continue
                     self.state = replace(self.state, level=level)
                 else:

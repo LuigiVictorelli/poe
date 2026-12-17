@@ -1,5 +1,3 @@
-"""Import a PoE2 character into an independent Gear Check comparison build."""
-
 import json
 from pathlib import Path
 import tempfile
