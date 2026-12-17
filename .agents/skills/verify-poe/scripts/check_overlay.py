@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from unittest.mock import patch
 
 ROOT = Path.cwd()
 BUILD = Path("fixtures/stormweaver.xml")
@@ -23,6 +24,7 @@ def game_window(monitor, area):
     import win32con
     import win32gui as gui
     import win32process
+    from hotkey import is_game
 
     previous = gui.GetForegroundWindow()
     game = gui.WNDCLASS()
@@ -55,7 +57,8 @@ def game_window(monitor, area):
             yield None
         else:
             print("Generated game HWND", hwnd, "previous foreground", previous)
-            yield hwnd
+            with patch("hotkey.is_game", lambda handle: handle == hwnd and is_game(handle)):
+                yield hwnd
     finally:
         try:
             if gui.GetForegroundWindow() == hwnd and gui.IsWindow(previous):

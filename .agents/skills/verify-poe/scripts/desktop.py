@@ -167,9 +167,10 @@ def check_desktop(build, monitor):
         x = (monitor.left + monitor.right) // 2
         y = (monitor.top + monitor.bottom) // 2
         (temp / "sitecustomize.py").write_text(
-            "from hotkey import CopyHook\n"
+            "import hotkey\n"
             "from verify_screen import position_shortcut_popups\n"
-            f"CopyHook.instance_name = {name!r}\n"
+            f"hotkey.CopyHook.instance_name = {name!r}\n"
+            "hotkey.is_game = lambda handle: False\n"
             f"position_shortcut_popups({x}, {y})\n", encoding="utf-8")
         path = os.pathsep.join([folder, str(Path.cwd())])
         with patch.dict(os.environ, PYTHONPATH=path), launch(link) as pid:

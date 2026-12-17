@@ -8,7 +8,8 @@ Require exit 0 and a final `PASS` for full coverage. Exit 1 means failure. Exit 
 Find `Verification monitor` in `run.log`. Expect the non-primary work area. Only single-monitor CI can use the primary display.
 The log gives left, top, right, and bottom in physical pixels. Coordinates can be negative.
 Check that each `GetWindowRect` fits inside the selected monitor, including the hidden panels, second launch dialog and Quit menu.
-The generated game starts on that monitor. The fallback uses the same client position and size.
+The replay accepts only its generated game window on that monitor. The temporary shortcut ignores live game input.
+The fallback uses the same client position and size.
 On a small display the client shrinks to fit. The check still requires the exact panel position and size and clicks the scaled red X.
 
 ## Compare and hide
