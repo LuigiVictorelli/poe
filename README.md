@@ -4,6 +4,8 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared engine](#install-the-shared-engine) before the first comparison.
 
+Install the profile validator and optional wiki image decoder with `python -m pip install -r requirements.txt`. Saved-build comparisons work without either package.
+
 ## Check an item in PoE2
 
 1. Choose [live gear](#use-live-gear) or a saved build. For a saved build, select the gear, skill and weapon set in Path of Building 2. Save again when your gear changes.
@@ -31,6 +33,19 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared e
 8. To stop Gear Check, right-click its tray icon and choose **Quit**. This cancels any comparison or Codex request in progress.
 
 Reliquary uses original decorations in `assets/` and Windows system fonts. Keep the assets folder beside `overlay.py`.
+
+## Set up a build in the overlay
+
+Press **F9** and choose **Set up build**. Start with the main skill and weapon set selected in PoB2. Choose how to measure damage, which slots and skills to protect, and how you pay for each use. Set defensive floors, choose a priority, and review the answers. **Save build** applies to the next copy. **Build** opens the editor again. You can hide the panel while editing. A copy still uses the last saved answers.
+
+**Use saved build only** keeps the original comparison. **Import JSON** opens a draft for review. **Export JSON** writes the last saved answers. A moved save needs a new profile or an import. Profiles live in `%LOCALAPPDATA%\poe\profiles\<save hash>\build_profile.json`. Local permissions and the character binding stay in `local_settings.json` beside it. See the [contract and example profiles](docs/gear-evaluation-contract.md).
+
+The local judge checks equipment requirements before locks, Spirit, sustain, and defensive floors. Then it weighs damage, survival, and movement for the current stage. **REVIEW** means the evidence does not support a recommendation. If the active build changed, update the selection in PoB2 and save again. Crafting potential never overrides an equip decision.
+
+* Click the stage to override it for this session. **Auto** uses a recent combat area, the last confirmed character level, your fallback stage, then the level in the save. A town retains the preceding combat stage until it expires. Stage changes priorities without changing the saved tree or stats.
+* In **Build**, open **Local settings** to opt into stage tracking. Select **Use Client.txt**, choose the log, enter the exact character name and click **Use this character**. The reader checks local English session, area and level events. It ignores chat. Use **Switch character** after an in-game switch. This setting is separate from the existing live gear shortcut described below.
+* **Load wiki art** shares the English base or unique title and skill title with poe2wiki. It caches validated inventory icons locally. Missing images leave the original belt or crest in place. Game artwork belongs to Grinding Gear Games.
+* **Explain tradeoff** shows what Codex will receive. Confirm to share the slot ID, verdict, stage, build tags, limits, selected numerical facts, uncertainty codes and craft status. Codex can select a secondary fact and a follow-up. The grade stays local. No login or network connection is needed to compare items.
 
 Gear Check runs in its own process. It never hooks the game renderer. The keyboard listener passes Ctrl+C and F9 through unchanged. Gear Check reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and copies owned by another process. When Windows reports no clipboard owner, the overlay relies on PoE2 focus and a fresh clipboard sequence. It cannot identify who wrote that text.
 
@@ -62,10 +77,11 @@ Gear Check uses PoB2's OAuth permissions and only requests character data. It le
 
 ### Replay the recorded belt copy
 
-Run these commands on a Windows desktop. Only the screenshot check needs Pillow.
+Run these commands on a Windows desktop. Screen checks choose a non-primary monitor when one exists. The build replay creates a temporary profile, edits it, and compares a belt. Omit `--art` to skip the public wiki requests.
 
 ```powershell
-python -m pip install "Pillow>=12.1"
+python -m pip install -r requirements.txt
+python verify_build.py --art
 python verify_overlay.py fixtures/stormweaver.xml --chat
 ```
 

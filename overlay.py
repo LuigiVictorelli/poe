@@ -13,11 +13,14 @@ import tkinter as tk
 from tkinter import font
 import xml.etree.ElementTree as ET
 
-from chat import ask_codex, compare_item
+from build_controls import BuildControls
+from chat import ask_codex
 from compare import RESISTS, ROWS, available, read_build
 from hotkey import CopyHook, Windows, user
+from illustrations import Illustrations, attribution
 from live import LiveGear, build_path, parse_source
 from tray import tray
+from tradeoff import explain
 from workers import Workers
 
 
@@ -31,6 +34,7 @@ INK = "#e6ded0"
 GAIN = "#a6e786"
 LOSS = "#ff997e"
 VERDICTS = {
+    "review": ("REVIEW", "#ffcc84"),
     "upgrade": ("BETTER", GAIN),
     "downgrade": ("WORSE", LOSS),
     "unusable": ("UNUSABLE", "#ffbb79"),
@@ -181,7 +185,10 @@ class Overlay:
         self.panel = Panel(root, hook, position_path)
         self.workers = Workers()
         self.live = LiveGear(live, client_log, self.workers.run) if live else None
-        self.waiting_item = None
+        self.controls = BuildControls(self)
+        self.wiki = Illustrations()
+        self.explanations = {}
+        self.waiting_item = self.startup_copy = None
         self.quitting = False
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<Destroy>", self.close)
@@ -280,7 +287,7 @@ class Overlay:
                            justify="center", width=px(440))
 
         view = self.transcript
-        top = 151 if self.live else 136
+        top = 181 if self.live else 160
         view.place(x=px(31), y=px(top), width=px(474), height=px(492 - top))
         view.configure(font=self.face(18))
         for tag, color, size in (("title", GOLD, 23), ("meta", MUTED, 17), ("error", LOSS, 18),
@@ -290,7 +297,7 @@ class Overlay:
         view.tag_configure("replacement", justify="center", font=self.face(21),
                            spacing1=px(12), spacing3=px(13))
         view.tag_configure("gold", foreground=GOLD)
-        padding = px(4 if self.live else 5)
+        padding = px(2)
         for tag, bg, size in (("heading", PANEL, 17), ("first", "#222815", 20), ("negative", "#311b13", 20),
                               ("odd", "#1e1914", 20), ("even", "#130f0c", 20)):
             view.tag_configure(tag, background=bg, foreground=GOLD if tag == "heading" else INK,
@@ -300,6 +307,7 @@ class Overlay:
         view.tag_configure("old", foreground=MUTED)
         view.tag_configure("gain", foreground=GAIN)
         view.tag_configure("loss", foreground=LOSS)
+        self.controls.layout()
 
     def quit(self):
         self.quitting = True
@@ -315,6 +323,8 @@ class Overlay:
         if event.widget is self.root:
             self.root.after_cancel(self.next_tick)
             self.workers.close()
+            self.controls.close()
+            self.wiki.close()
             if self.live:
                 self.live.close()
             self.engine.shutdown(wait=False, cancel_futures=True)
@@ -331,13 +341,25 @@ class Overlay:
         except OSError as error:
             self.status = f"{error}. Press Ctrl+C again."
             changed = True
-        self.panel.sync(copied=item is not None)
+        controls = self.controls
+        if not controls.picking:
+            self.panel.sync(copied=item is not None)
+        controls.tick(now)
+        if controls.loading and item is not None:
+            self.startup_copy = item
+            item = None
+        if not controls.loading and self.startup_copy:
+            item = item or self.startup_copy
+            self.startup_copy = None
         if item is not None:
-            self.waiting_item = item
-            self.status = "Waiting for live gear"
+            try:
+                self.waiting_item = controls.freeze(item)
+                self.status = "Waiting for live gear"
+            except OSError:
+                self.status = "Save unavailable. Copy again."
             changed = True
         if self.waiting_item is not None and (not self.live or self.live.ready):
-            job = self.engine.submit(compare_item, self.build, self.waiting_item, self.workers.run)
+            job = self.engine.submit(self.waiting_item.compare, self.build, self.workers.run)
             self.turns.append({"comparison": job})
             self.waiting_item = self.status = None
             changed = True
@@ -350,42 +372,78 @@ class Overlay:
                 self.live_labels = labels
                 self.set_label(self.build_label, labels[0], 390, LOSS if self.live.error else MUTED)
                 self.set_label(self.zone_label, labels[1], 470)
+        preserve = not changed
         for turn in self.turns:
+            if self.wiki.poll(turn):
+                changed = True
             for key, job in list(turn.items()):
                 if isinstance(job, Future) and job.done():
+                    preserve = False
                     try:
                         turn[key] = job.result()
+                        if key == "comparison":
+                            if "selection" in turn[key]:
+                                controls.selected(turn[key]["selection"])
+                            if controls.page:
+                                controls.pending += 1
+                            if controls.settings.wiki and "item_info" in turn[key]:
+                                turn["icons"] = self.wiki.start(turn[key])
                     except subprocess.TimeoutExpired:
                         del turn[key]
                         turn["error"] = "Request timed out. Try again."
-                    except (OSError, ValueError) as error:
+                    except (OSError, ValueError, ET.ParseError, ImportError) as error:
                         del turn[key]
-                        turn["error"] = str(error)
+                        turn["error"] = str(error) if type(error) is ValueError else "Could not read the build. Retry."
                     changed = True
+        for key, job in self.explanations.items():
+            if isinstance(job, Future) and job.done():
+                self.explanations[key] = job.result() or "No extra advice. The local result still applies."
+                changed = True
         if changed and self.scale:
-            self.render()
+            self.render(preserve=preserve)
         self.next_tick = self.root.after(30, self.tick)
 
     def ask(self, event=None):
         question = self.question.get().strip()
         if not question or self.send["state"] == "disabled":
             return
-        history = [turn for turn in self.turns if "error" not in turn]
+        history = []
+        for turn in self.turns:
+            if "error" in turn:
+                continue
+            if "comparison" in turn:
+                result = turn["comparison"]
+                summary = {key: result[key] for key in ("item", "skill", "ascendancy", "tooltip", "warnings")}
+                summary["comparisons"] = [
+                    {key: swap[key] for key in ("slot", "replaced", "before", "after", "verdict", "reason",
+                                               "factors", "unmet_requirements")}
+                    for swap in result["comparisons"]]
+                history.append({"comparison": summary})
+            else:
+                history.append(turn)
         self.question.delete(0, "end")
         answer = self.chat.submit(ask_codex, history + [{"question": question}], self.workers.run)
         self.turns.append({"question": question, "answer": answer})
         self.render()
 
-    def header(self, item, swap):
+    def header(self, item, swap, icons):
         view, px = self.transcript, self.px
         name, _, base = item.partition(", ")
         slot = swap["slot"]
-        verdict, color = VERDICTS[swap["verdict"]]
+        verdict, color = VERDICTS[swap.get("judgement", {}).get("grade", swap["verdict"])]
+        if swap.get("activation_only"):
+            verdict, color = "ACTIVE", MUTED
         band = tk.Canvas(view, width=px(474), height=px(99), bg="#302315",
                          borderwidth=0, highlightthickness=0)
         band.bind("<MouseWheel>", lambda event: view.yview_scroll(-event.delta, "pixels"))
         art = "belt" if slot == "Belt" else "crest"
-        band.create_image(0, 0, image=self.images[art], anchor="nw")
+        band.photos = []
+        if icons.get("item") and icons["item"].image:
+            icons["item"].paint(band, px(48), px(49), px(88))
+        else:
+            band.create_image(0, 0, image=self.images[art], anchor="nw")
+        if icons.get("gem"):
+            icons["gem"].paint(band, px(81), px(76), px(39))
         left = px(105)
         badge = band.create_text(px(460), px(49), anchor="e", text=verdict,
                                  font=self.face(23 if len(verdict) <= 6 else 18, family="Constantia"), fill=color)
@@ -437,14 +495,54 @@ class Overlay:
                         f"\t{proposed}\t", (tag, style), delta + "\n", (tag, style, "gain" if gain else "loss"))
             count += 1
 
-    def render(self):
+    def explain(self, swap):
+        verdict = swap["judgement"]
+        key = verdict["id"]
+        if key not in self.explanations:
+            self.explanations[key] = "confirm"
+        elif self.explanations[key] == "confirm":
+            self.explanations[key] = self.chat.submit(
+                explain, swap["explanation_request"], verdict, self.workers.run)
+        self.render(preserve=True)
+
+    def advice(self, swap, line):
+        judgement = swap["judgement"]
+        key = judgement["id"]
+        answer = self.explanations.get(key)
+        if answer is None or answer == "confirm":
+            if answer:
+                line("Codex gets this slot ID, grade, stage, build tags, limits, numeric facts, "
+                     "uncertainties and craft status.", "meta")
+            button = self.controls.button(self.transcript, "Send to Codex" if answer else "Explain tradeoff",
+                                          lambda: self.explain(swap))
+            self.transcript.window_create("end", window=button, padx=self.px(14), pady=self.px(5))
+            self.transcript.insert("end", "\n")
+        else:
+            line("Asking Codex…" if isinstance(answer, Future) else answer, "author")
+        craft = judgement["craft"]
+        if craft:
+            line("Craft · " + craft["text"])
+        for warning in judgement["warnings"]:
+            line(warning, "meta")
+        for fact in judgement["facts"]:
+            if fact["text"] != judgement["reason"]:
+                line(fact["text"])
+
+    def render(self, *, preserve=False):
+        scroll = self.transcript.yview()[0]
         while len(self.turns) > 12:
             if any("comparison" in turn for turn in self.turns[1:]):
-                self.turns.pop(0)
+                expired = self.turns.pop(0)
             else:
-                self.turns.pop(1)
+                expired = self.turns.pop(1)
+            if isinstance(expired.get("comparison"), dict):
+                for swap in expired["comparison"]["comparisons"]:
+                    self.explanations.pop(swap.get("judgement", {}).get("id"), None)
         view = self.transcript
         view.configure(state="normal")
+        for tag in view.tag_names():
+            if tag.startswith("wiki_"):
+                view.tag_delete(tag)
         for header in view.winfo_children():
             header.destroy()
         view.delete("1.0", "end")
@@ -485,10 +583,24 @@ class Overlay:
                 if turn is not self.turns[-1]:
                     line(build, "meta")
                 for swap in result["comparisons"]:
-                    self.header(result["item"], swap)
-                    if swap["verdict"] == "unusable":
+                    icons = turn.get("icons", {})
+                    self.header(result["item"], swap, icons)
+                    judgement = swap.get("judgement")
+                    if judgement:
+                        line(judgement["reason"], "author")
+                        source = judgement["stage_source"].replace("_", " ")
+                        line(f"{judgement['stage'].title()} · {source} · "
+                             f"{judgement['confidence']} confidence", "meta")
+                        if judgement["grade"] != swap["verdict"]:
+                            line(f"Saved build · {VERDICTS[swap['verdict']][0]} · {swap['reason']}", "meta")
+                    elif swap["verdict"] == "unusable":
                         line(swap["reason"], "error")
                     self.table(swap)
+                    attribution(view, icons)
+                    if judgement:
+                        self.advice(swap, line)
+                        continue
+                    line("Saved build only", "meta")
                     if swap["verdict"] != "unusable":
                         line(swap["reason"])
                     for factor in swap["factors"]:
@@ -496,6 +608,8 @@ class Overlay:
                             line(factor)
                 if self.live and turn is self.turns[-1]:
                     line(build, "meta")
+                if all("judgement" in swap for swap in result["comparisons"]):
+                    continue
                 for warning in result["warnings"]:
                     line(warning, "meta")
                 for detail in result["tooltip"]:
@@ -508,7 +622,9 @@ class Overlay:
         self.canvas.itemconfigure(self.hint, text=hint, font=self.fit(hint, 20, self.px(340 if self.live else 460)),
                                   fill=LOSS if self.status else GOLD)
         view.configure(state="disabled")
-        if self.turns and "comparison" in self.turns[-1]:
+        if preserve:
+            view.yview_moveto(scroll)
+        elif self.turns and "comparison" in self.turns[-1]:
             view.yview(start)
         else:
             view.see("end")
