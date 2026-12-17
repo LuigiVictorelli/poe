@@ -48,6 +48,7 @@ class Panel:
         self.enabled = False
         self.bounds = None
         root.withdraw()
+        root.update_idletasks()
         root.overrideredirect(True)
         root.attributes("-transparentcolor", CLEAR, "-toolwindow", True)
         root.update_idletasks()
