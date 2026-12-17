@@ -1,5 +1,6 @@
 """Build questionnaire and its in-memory draft. Persistence belongs to the overlay worker."""
 
+from collections import Counter
 from copy import deepcopy
 import math
 import re
@@ -176,6 +177,23 @@ class Draft:
     def saved_skill(self):
         names = [skill["name"] for skill in self.skills if skill["main"]]
         return names[0] if len(names) == 1 else ""
+
+    def protection_choices(self):
+        """An ambiguous granted name may still have a unique English gem alias."""
+        entries = [(skill, (skill["name"], *skill.get("aliases", ()))) for skill in self.skills]
+        counts = Counter(key for _, names in entries for key in set(map(bp.name_key, names)))
+        selected = self.values["protected_skills"]
+        options, ambiguous = {}, set()
+        for skill, names in entries:
+            if bp.name_key(self.skill) in map(bp.name_key, names):
+                continue
+            unique = [name for name in names if counts[bp.name_key(name)] == 1]
+            if unique:
+                key = next((name for name in selected if name in unique), unique[0])
+                options[key] = skill
+            else:
+                ambiguous.add(skill["name"])
+        return options, sorted(ambiguous)
 
     @property
     def skill(self):
@@ -727,29 +745,31 @@ class Questionnaire(tk.Frame):
         if source and source not in stats:
             self._text(f"Missing {source} for this selection. Check the enabled groups in PoB2.", warning=True)
 
+    def _unavailable(self, field, choices):
+        for value in self.v[field]:
+            if value not in choices:
+                row = self._row()
+                self._button(row, "Remove", lambda x=value: self._choose(field, x, True, True),
+                             "remove", side="right")
+                self._text(f"Unavailable · {value}", parent=row, warning=True)
+
     def _protection(self):
         self._text(f"Always protected · {self.draft.skill}", heading=True)
         self._text("Protect additional enabled skills", heading=True)
         self._text("Consider persistent skills and any summons that must stay active.")
-        skills, notes = {}, {}
-        chosen = self.v["protected_skills"]
-        for skill in self.draft.skills:
-            aliases = [skill["name"], *skill.get("aliases", ())]
-            if bp.name_key(self.draft.skill) in map(bp.name_key, aliases):
-                continue
-            key = next((name for name in chosen if name in aliases), skill["name"])
-            skills[key] = skill["name"]
-            if skill.get("persistent"):
-                notes[key] = "Persistent"
-        for name in chosen:
-            skills.setdefault(name, name + " · Unavailable, uncheck to remove")
+        choices, ambiguous = self.draft.protection_choices()
+        skills = {name: name if name == skill["name"] else f"{name} ({skill['name']})"
+                  for name, skill in choices.items()}
+        notes = {name: "Persistent" for name, skill in choices.items() if skill.get("persistent")}
         self._choices("protected_skills", skills, checks=True, notes=notes)
+        if ambiguous:
+            self._text("Multiple enabled groups use " + ", ".join(ambiguous) + ". " + bp.UPDATE_SAVE, warning=True)
+        self._unavailable("protected_skills", skills)
         self._text("Lock slots, including empty slots", heading=True)
         slots = {slot: slot + (" (empty)" if self.draft.selection["slots"][slot] is None else "")
                  for slot in self.draft.slots}
-        for slot in self.v["locked_slots"]:
-            slots.setdefault(slot, slot + " · Unavailable, uncheck to remove")
         self._choices("locked_slots", slots, checks=True, columns=2)
+        self._unavailable("locked_slots", slots)
         self._text("How much Spirit must stay free after reservations?", heading=True)
         free = _value(self.draft.selection["stats"], "SpiritUnreserved")
         self._text(f"Free Spirit in save · {free}")

@@ -145,6 +145,22 @@ class QuestionnaireTest(unittest.TestCase):
             self.assertEqual(self.draft.answers(3)["metric"], "hit")
         self.assertEqual(self.draft.answers(2)["damage"], [])
 
+    def test_protection_uses_only_unique_aliases_and_preserves_stale_import_for_review(self):
+        first = self.active["skills"][1]
+        self.active["skills"].append({**first, "aliases": [], "group": 7})
+        draft = q.Draft(self.active, {**FIRST, "locked_slots": ["Ring 3"]}, review=True)
+        choices, ambiguous = draft.protection_choices()
+        self.assertEqual(choices, {"Freezing Armour": first})
+        self.assertEqual(ambiguous, ["Arctic Armour"])
+        self.assertNotIn("Ring 3", draft.slots)
+        self.assertEqual(draft.answers(4)["locked_slots"], ["Ring 3"])
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            bp.check_selection(draft.profile(), self.active)
+        draft.toggle("protected_skills", "Arctic Armour")
+        draft.toggle("protected_skills", "Freezing Armour")
+        draft.toggle("locked_slots", "Ring 3")
+        bp.check_selection(draft.profile(), self.active)
+
     def test_spirit_and_locking_empty_slot(self):
         draft = self.draft
         draft.toggle("locked_slots", "Weapon 2")
