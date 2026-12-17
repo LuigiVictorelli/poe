@@ -193,7 +193,8 @@ class ArtworkTest(unittest.TestCase):
                 self.assertIsNone(self.request("Goldrim", "unique"))
                 self.assertEqual(conn.call_count, 2)
 
-    def test_lru_evicts_least_recently_used(self):
+    @patch("artwork.time", return_value=100)
+    def test_lru_evicts_least_recently_used(self, clock):
         self.get.side_effect = sum((self.responses(name) for name in ("Alpha", "Bravo", "Delta")), [])
         self.request("Alpha")
         alpha, = self.folder.iterdir()
