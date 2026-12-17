@@ -136,13 +136,15 @@ def replay(proof):
             check_table(app)
             screenshot(app, proof / "reopened.png")
             if not game:
-                return "recorded bounds, external foreground preserved"
+                print("PASS recorded bounds, external foreground preserved")
+                return False
             app.question.event_generate("<Button-1>", x=10, y=10)
             root.update()
             print("Question click foreground", gui.GetForegroundWindow())
             require(gui.GetForegroundWindow() == panel, "Question field did not take focus")
             gui.SetForegroundWindow(game)
-            return "generated game retained focus until question click"
+            print("PASS generated game retained focus until question click")
+            return True
     finally:
         if hook.panel is None or gui.IsWindow(hook.panel):
             root.destroy()
@@ -160,10 +162,10 @@ def drive(proof, log):
 
     doctor = [sys.executable, "-B", "verify.py", "--doctor", BUILD]
     subprocess.run(doctor, stdout=log, stderr=log, check=True)
-    focus = replay(proof)
+    generated = replay(proof)
     for name in ("ready.png", "verdict.png", "reopened.png"):
         require((proof / name).stat().st_size, f"Empty {name}")
-    print("PASS panel, F9, red X and focus:", focus)
+    print("PASS panel, F9 and red X")
 
     if not gui.FindWindow("Shell_TrayWnd", None):
         print("verified-unreachable: no Explorer taskbar for shortcut, relaunch and tray Quit")
@@ -172,6 +174,9 @@ def drive(proof, log):
     from desktop import check_desktop
     subprocess.run(doctor, stdout=log, stderr=log, check=True)
     check_desktop(BUILD)
+    if not generated:
+        print("PARTIAL: generated game activation and question focus unavailable")
+        return 2
     print("PASS")
     return 0
 

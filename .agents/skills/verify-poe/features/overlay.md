@@ -1,7 +1,7 @@
 # Verify Gear Check on Windows
 
 Run [Gear Check](../SKILL.md#gear-check) from the repo root. Keep `run.log` and the three panel images.
-Require exit 0 and a final `PASS`.
+Require exit 0 and a final `PASS` for full coverage. Exit 1 means failure. Exit 2 means an external prerequisite prevented full coverage.
 
 ## Compare and hide
 
@@ -11,10 +11,11 @@ Require exit 0 and a final `PASS`.
 4. Compare the foreground handle at each step with the generated game handle in the log. The last click targets the question field. Only then should the foreground handle match the panel.
 
 The check uses a generated Windows client with the game title and class. It passes press, repeat, and release events directly to the keyboard callback.
+Tk generates the clicks on the panel. This checks the bindings without a physical mouse or Windows mouse activation.
 The recorded copy supplies the clipboard sequence and belt text. The real panel and PoB2 calculate and display the result.
 This covers focus with generated input. It does not prove physical game input or clipboard ownership.
 If Windows denies access to the foreground thread, the check replays recorded game bounds and requires the original external window to keep focus.
-Report generated game activation and question focus separately as `verified-unreachable` with the Windows error, even if the replay passes.
+Report generated game activation and question focus separately as `verified-unreachable` with the Windows error. The remaining checks still run.
 For a separate resize and out-of-scope replay, run `python verify_overlay.py fixtures/stormweaver.xml`.
 Add `--chat` only for an authorized online check with a signed-in Codex CLI. It sends the fixture comparison and two questions to Codex.
 
@@ -24,6 +25,7 @@ Add `--chat` only for an authorized online check with a signed-in Codex CLI. It 
 2. Open the same shortcut again. Expect **Gear Check is already running**, exit 2 for the second process, and the first listener still active.
 3. Right-click the icon in Explorer, including **Show hidden icons** if needed. Choose **Quit**. Require exit 0 from the original process and removal of the panel, icon, and listener.
 
+This phase starts a separate app through the installed link and exercises its real listener and tray. The panel replay runs in the verifier process.
 The check uses the installer in a temporary desktop folder. For a hidden icon, it looks for Explorer's English **Show hidden icons** button.
 If Gear Check is running, both test launches share a unique mutex name.
 Only the test processes use that name. The helper cleans up its processes and temporary files on failure.

@@ -109,14 +109,11 @@ def tray_quit(pid, tip):
                 if item and not item.CurrentIsOffscreen:
                     return item
 
-    def expanded():
-        hwnd = overflow()
-        return hwnd and gui.IsWindowVisible(hwnd)
-
     button = find(bar, uia.UIA_ClassNamePropertyId, "SystemTray.NormalButton")
+
     opened = False
     try:
-        if not icon() and not expanded() and button and "hidden icons" in button.CurrentName.lower():
+        if not icon() and button and button.CurrentName.lower() == "show hidden icons":
             invoke(button)
             opened = True
         item = wait(f"Explorer icon {tip}", icon)
@@ -128,10 +125,13 @@ def tray_quit(pid, tip):
         invoke(quit_item)
     finally:
         if opened:
-            time.sleep(.4)
-            if expanded():
-                invoke(button)
-                wait("Explorer overflow to close", lambda: not expanded())
+            for _ in range(2):
+                if not gui.IsWindowVisible(overflow()):
+                    break
+                if button.CurrentName.lower().endswith("hide"):
+                    invoke(button)
+                time.sleep(.5)
+            wait("Explorer overflow to close", lambda: not gui.IsWindowVisible(overflow()))
             print("Closed hidden icons")
 
 
