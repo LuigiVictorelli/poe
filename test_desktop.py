@@ -94,6 +94,7 @@ class DesktopTest(unittest.TestCase):
 
         try:
             show()
+            root.update()
             app.canvas.event_generate("<Motion>", x=484, y=90)
             app.canvas.event_generate("<Button-1>", x=484, y=90)
             check(False)

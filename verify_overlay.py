@@ -143,6 +143,7 @@ def main():
         check(None)
         recording.area = Recording.area
         check(bounds)
+        root.update()
         overlay.canvas.event_generate("<Motion>", x=484, y=90)
         overlay.canvas.event_generate("<Button-1>", x=484, y=90)
         check(None)
