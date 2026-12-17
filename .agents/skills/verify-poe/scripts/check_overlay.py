@@ -65,13 +65,13 @@ def game_window(monitor, area):
             gui.UnregisterClass(atom, game.hInstance)
 
 
-def replay(proof, monitor):
+def replay(proof, monitor, restart=False):
     import tkinter as tk
     import win32gui as gui
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
     from overlay import Overlay
     from verify_overlay import Recording, check_table, screenshot, wait_for
-    from verify_screen import click_close, panel_bounds
+    from verify_screen import click_close, drag, panel_bounds
 
     class Game(Recording, Windows):
         game = Windows.game
@@ -80,6 +80,21 @@ def replay(proof, monitor):
 
     area = monitor.client(0, 0, 960, 820)
     bounds = panel_bounds(area)
+    left, top, right, bottom = bounds
+    dx, dy = min(120, area[0] + area[2] - right), min(24, (area[1] + area[3] - bottom) // 2)
+    offset = left + dx - area[0], top + dy - area[1]
+    resized = monitor.client(88, 54, 800, 700)
+
+    def placed(client):
+        x, y, r, b = panel_bounds(client)
+        width, height = r - x, b - y
+        left = min(client[0] + offset[0], monitor.right - width)
+        top = min(client[1] + offset[1], monitor.bottom - height)
+        return left, top, left + width, top + height
+
+    if restart:
+        area = resized
+        bounds = placed(area)
     recording = Game(area)
     hook = CopyHook(recording)
 
@@ -102,7 +117,7 @@ def replay(proof, monitor):
 
     root = tk.Tk()
     try:
-        app = Overlay(root, BUILD, hook)
+        app = Overlay(root, BUILD, hook, position_path=proof / "position.txt")
         panel = hook.panel
         monitor.place("Hidden panel", panel)
         root.update()
@@ -118,6 +133,11 @@ def replay(proof, monitor):
                 hook.windows = recording = Recording(area)
             check("Startup", False)
             press(F9)
+            if restart:
+                check("Restart", True)
+                screenshot(app, proof / "restart.png")
+                print("PASS restored offset in new process", offset)
+                return bool(game)
             check("F9 show", True)
             screenshot(app, proof / "ready.png")
             press(F9)
@@ -131,6 +151,19 @@ def replay(proof, monitor):
             require(recording.reads == 1, f"Clipboard reads: {recording.reads}")
             screenshot(app, proof / "verdict.png")
             check_table(app)
+            bounds = placed(area)
+            drag(app, dx, dy, held=lambda: check("Drag held through sync", True))
+            check("After release", True)
+            screenshot(app, proof / "drag.png")
+            if game:
+                gui.MoveWindow(game, *resized, True)
+                x, y, width, height = resized
+                monitor.check("Moved and resized game", game, (x, y, x + width, y + height))
+            else:
+                recording.area = resized
+            bounds = placed(resized)
+            check("Move and resize", True)
+            screenshot(app, proof / "resized.png")
             click_close(app)
             check("Red X", False)
             press(F9)
@@ -169,7 +202,13 @@ def drive(proof, log):
     subprocess.run(doctor, stdout=log, stderr=log, check=True)
     with verification_monitor() as monitor:
         generated = replay(proof, monitor)
-        for name in ("ready.png", "verdict.png", "reopened.png"):
+        restart = subprocess.run([sys.executable, "-B", __file__, "--restart", proof],
+                                 stdout=log, stderr=log)
+        if restart.returncode == 2:
+            generated = False
+        else:
+            restart.check_returncode()
+        for name in ("ready.png", "verdict.png", "drag.png", "resized.png", "reopened.png", "restart.png"):
             require((proof / name).stat().st_size, f"Empty {name}")
         print("PASS panel, F9 and red X")
 
@@ -188,6 +227,11 @@ def drive(proof, log):
 
 
 def main():
+    if sys.argv[1:2] == ["--restart"]:
+        from verify_screen import verification_monitor
+        with verification_monitor() as monitor:
+            return 0 if replay(Path(sys.argv[2]), monitor, restart=True) else 2
+
     audit = ROOT / ".audit"
     audit.mkdir(exist_ok=True)
     proof = Path(tempfile.mkdtemp(prefix="overlay-", dir=audit))
