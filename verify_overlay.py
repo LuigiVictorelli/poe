@@ -15,7 +15,7 @@ from overlay import Overlay
 
 
 class Recording:
-    area = 20, 40, 1280, 720
+    area = 20, 40, 2560, 1440
 
     def __init__(self):
         self.sequence_number = 1
@@ -58,11 +58,28 @@ def screenshot(overlay, path):
     image.save(path)
 
 
+def check_table(overlay):
+    view = overlay.transcript
+    for value in ("Effective Hit Pool", "+86", "+36", "-3.9"):
+        index = view.search(value, "1.0")
+        if not index or not view.bbox(index):
+            raise RuntimeError(f"{value} is outside the visible comparison")
+
+
 def wait_for(overlay, expected, answers=0):
     deadline = time.monotonic() + 110
     while time.monotonic() < deadline:
         overlay.root.update()
-        visible = overlay.transcript.get("1.0", "end")
+        view = overlay.transcript
+        lines = []
+        for kind, value, _ in view.dump("1.0", "end", text=True, window=True):
+            if kind == "window":
+                header = view.nametowidget(value)
+                lines.extend(header.itemcget(i, "text") + "\n" for i in header.find_all()
+                             if header.type(i) == "text")
+            else:
+                lines.append(value)
+        visible = "".join(lines)
         if visible.count("CODEX\n") == answers and all(word in visible.rsplit("CODEX\n", 1)[-1]
                                                        for word in expected):
             return visible
@@ -113,28 +130,39 @@ def main():
 
         check(None)
         toggle()
-        check((36, 56, 446, 576))
+        bounds = (46, 116, 582, 842)
+        check(bounds)
         screenshot(overlay, folder / "ready.png")
         recording.area = 100, 90, 800, 480
-        check((115, 105, 525, 555))
+        check((126, 112, 448, 548))
         recording.area = None
         check(None)
         toggle()
         check(None)
-        recording.area = 20, 40, 1280, 720
-        check((36, 56, 446, 576))
+        recording.area = Recording.area
+        check(bounds)
         toggle()
         check(None)
         for vk, up in [(162, False), (67, False), (67, False), (67, True), (162, True)]:
             key(vk, up)
         recording.sequence_number += 1
-        visible = wait_for(overlay, ["Havoc Strap", "BETTER", "Onslaught Tether", "+86"])
-        check((36, 56, 446, 576))
+        visible = wait_for(overlay, ["Havoc Strap", "BETTER", "Onslaught Tether",
+                                     "Effective Hit Pool\t611\t697\t+86", "Life\t544\t580\t+36",
+                                     "Fire Resistance\t-19%\t1%\t+20%", "Cold Resistance\t-32%\t-12%\t+20%",
+                                     "Mana Regen/s\t38.4\t34.5\t-3.9"])
+        check(bounds)
         toggle()
         check(None)
         toggle()
-        check((36, 56, 446, 576))
+        check(bounds)
         screenshot(overlay, folder / "verdict.png")
+        check_table(overlay)
+        recording.area = 100, 90, 800, 480
+        check((126, 112, 448, 548))
+        screenshot(overlay, folder / "verdict-small.png")
+        check_table(overlay)
+        recording.area = Recording.area
+        check(bounds)
         if args.chat:
             overlay.question.insert(0, "Which belt wins? Include both names and the life gain in digits.")
             overlay.send.invoke()
@@ -148,8 +176,15 @@ def main():
         print(visible)
         if recording.reads != 1 or recording.forwarded != 20 or visible.count("BETTER") != 1:
             raise RuntimeError("Expected one read, twenty passed events and one verdict")
+        overlay.canvas.event_generate("<Motion>", x=484, y=90)
+        overlay.canvas.event_generate("<Button-1>", x=484, y=90)
+        root.after(500, root.quit)
+        root.mainloop()
+        if user.IsWindow(overlay.panel.hwnd):
+            raise RuntimeError("The close button left the panel open")
     finally:
-        root.destroy()
+        if hook.panel is None or user.IsWindow(w.HWND(hook.panel)):
+            root.destroy()
 
 
 if __name__ == "__main__":
