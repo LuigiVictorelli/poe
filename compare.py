@@ -13,6 +13,8 @@ from contextlib import chdir
 from pathlib import Path
 from typing import NamedTuple
 
+from pob import engine_path
+
 ROOT = Path(__file__).resolve().parent
 RESISTS = ("FireResist", "ColdResist", "LightningResist", "ChaosResist")
 DPS = {
@@ -68,10 +70,9 @@ def read_item(path):
 
 
 def run_pob(xml, item, *, script=ROOT / "compare.lua"):
-    runtime = ROOT / ".pob" / "runtime"
-    if not (runtime / "lua51.dll").is_file():
-        raise ValueError("PoB2 runtime missing. Run setup first.")
-    with os.add_dll_directory(str(runtime)), chdir(ROOT / ".pob" / "src"):
+    engine = engine_path()
+    runtime = engine / "runtime"
+    with os.add_dll_directory(str(runtime)), chdir(engine / "src"):
         lua = ctypes.CDLL(str(runtime / "lua51.dll"))
         lua.luaL_newstate.restype = ctypes.c_void_p
         lua.lua_tolstring.restype = ctypes.c_char_p

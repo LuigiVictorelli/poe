@@ -11,8 +11,8 @@ from difflib import unified_diff
 from pathlib import Path
 
 from compare import ROOT, run_pob
+from pob import PIN, engine_path
 
-PIN = "3d6df1a6600976d50131baa5698e606f31e51db5"
 BELT = Path("fixtures/belt.txt")
 ARMOUR = Path("fixtures/armour.txt")
 ROWS = {
@@ -33,16 +33,14 @@ ROWS = {
 def doctor(build):
     if sys.platform != "win32" or sys.maxsize <= 2**32 or sys.version_info < (3, 11):
         raise SystemExit("Use 64-bit Python 3.11 or newer on Windows.")
-    engine = ROOT / ".pob"
-    if not (engine / "runtime/lua51.dll").is_file():
-        raise SystemExit("Install PoB2 as described in README.md.")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=engine, text=True).strip()
-    if head != PIN or subprocess.check_output(["git", "status", "--porcelain", "-uno"], cwd=engine):
-        raise SystemExit(f"Expected a clean PoB2 checkout at {PIN}.")
+    try:
+        engine = engine_path()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc))
     character = ET.parse(build).find("Build")
     if character is None or (character.get("level"), character.get("ascendClassName")) != ("34", "Stormweaver"):
         raise SystemExit("Expected a level 34 Stormweaver XML build.")
-    print(f"PoB2 {head} | level 34 Stormweaver | {build.as_posix()}")
+    print(f"PoB2 {PIN} | {engine} | level 34 Stormweaver | {build.as_posix()}")
 
 
 def cli(build, item, flag):
