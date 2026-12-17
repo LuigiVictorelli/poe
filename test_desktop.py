@@ -14,7 +14,7 @@ from hotkey import CopyHook, F9, KeyEvent
 from install import install
 import overlay
 import tray
-from verify_screen import click_close, panel_bounds, verification_monitor
+from verify_screen import click_close, drag, panel_bounds, verification_monitor
 
 
 @patch("tray.notify", return_value=True)
@@ -113,6 +113,67 @@ class DesktopTest(unittest.TestCase):
         finally:
             if overlay.user.IsWindow(hwnd):
                 root.destroy()
+
+    def test_drag_follows_game_and_survives_restart(self):
+        monitor = self.enterContext(verification_monitor())
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "position.txt"
+        path.write_text("broken", encoding="utf-8")
+        windows = Mock()
+        windows.client.return_value = monitor.client(0, 0, 800, 480)
+
+        def start():
+            hook = CopyHook(windows)
+            app = overlay.Overlay(tk.Tk(), Path("fixtures/stormweaver.xml"), hook, position_path=path)
+            monitor.place("Hidden panel", hook.panel)
+            hook.toggle = True
+            return app
+
+        def check(label, expected):
+            app.root.after(150, app.root.quit)
+            app.root.mainloop()
+            self.assertEqual(bool(overlay.user.IsWindowVisible(app.panel.hwnd)), expected is not None)
+            monitor.check(label, app.hook.panel, expected)
+
+        initial = panel_bounds(windows.client.return_value)
+        left, top, right, bottom = initial
+        dx, dy = min(100, monitor.right - right), min(16, monitor.bottom - bottom)
+        moved = left + dx, top + dy, right + dx, bottom + dy
+        app = start()
+        try:
+            check("Default after bad save", initial)
+            drag(app, 0, 0)
+            drag(app, dx, dy, y=530)
+            check("Outside title", initial)
+            self.assertEqual(path.read_text(encoding="utf-8"), "broken")
+            drag(app, dx, dy, held=lambda: check("Held through sync", moved))
+            check("After drag", moved)
+            drag(app, -30, 10, x=484, y=90)
+            check("Red X with motion", None)
+            app.hook.toggle = True
+            check("Reopened", moved)
+            windows.client.return_value = monitor.client(monitor.right - monitor.left,
+                                                         monitor.bottom - monitor.top, 320, 400)
+            check("Game at edge", (monitor.right - 268, monitor.bottom - 363, monitor.right, monitor.bottom))
+            windows.client.return_value = monitor.client(0, 0, 640, 400)
+            x, y, r, b = panel_bounds(windows.client.return_value)
+            resized = moved[0], moved[1], moved[0] + r - x, moved[1] + b - y
+            check("Resized", resized)
+        finally:
+            app.root.destroy()
+        app = start()
+        try:
+            check("Restarted", resized)
+            drag(app, -app.px(268) - dx, -app.px(64) - dy)
+            check("Top left", (monitor.left, monitor.top, monitor.left + r - x, monitor.top + b - y))
+            windows.client.return_value = monitor.client(60, 50, 640, 400)
+            new_x, new_y = windows.client.return_value[:2]
+            check("Follow from edge", (new_x, new_y, new_x + r - x, new_y + b - y))
+            drag(app, monitor.right - new_x - app.px(268) - 1,
+                 monitor.bottom - new_y - app.px(64) - 1)
+            check("Bottom right", (monitor.right - (r - x), monitor.bottom - (b - y),
+                                   monitor.right, monitor.bottom))
+        finally:
+            app.root.destroy()
 
     @patch("tray.notify", return_value=True)
     def test_cancel_then_quit_during_comparison(self, notify):

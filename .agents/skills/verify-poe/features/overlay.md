@@ -1,22 +1,26 @@
 # Verify Gear Check on Windows
 
-Run [Gear Check](../SKILL.md#gear-check) from the repo root. Keep `run.log` and the three panel images.
+Run [Gear Check](../SKILL.md#gear-check) from the repo root. Keep `run.log`, the saved position and the six images.
 Require exit 0 and a final `PASS` for full coverage. Exit 1 means failure. Exit 2 means an external prerequisite prevented full coverage.
 
 ## Check window placement
 
-Find `Verification monitor` in `run.log`. Expect `non-primary` unless Windows reports a single display.
+Find `Verification monitor` in `run.log`. Expect the non-primary work area. Only single-monitor CI can use the primary display.
 The log gives left, top, right, and bottom in physical pixels. Coordinates can be negative.
 Check that each `GetWindowRect` fits inside the selected monitor, including the hidden panels, second launch dialog and Quit menu.
-The generated game starts on that monitor. The fallback uses the same client position and size.
+The replay accepts only its generated game window on that monitor. The temporary shortcut ignores live game input.
+The fallback uses the same client position and size.
 On a small display the client shrinks to fit. The check still requires the exact panel position and size and clicks the scaled red X.
 
 ## Compare and hide
 
 1. Start with the panel hidden. Press F9 to show it. Check `ready.png` for the Reliquary frame, red X, copy prompt, and question field. F9 again hides it.
 2. Copy the recorded belt. In `verdict.png`, Havoc Strap should read **BETTER** and replace Onslaught Tether. Check +86 effective hit pool, +36 life, and −3.9 mana regeneration per second.
-3. Click the red X. The same window must hide and reopen with F9. Check `reopened.png` for the same verdict and table.
-4. Compare the foreground handle at each step with the generated game handle in the log. The last click targets the question field. Only then should the foreground handle match the panel.
+3. Drag the title. Check the settled position in `drag.png` and the log. Subtract the game's top left from the panel's top left.
+4. Move and resize the game. Check `resized.png` for the scaled panel. Its offset should stay the same unless it reaches the work area edge.
+5. Click the red X. The same window must hide and reopen with F9. Check `reopened.png` for the same verdict and table.
+6. Compare the foreground handle at each step with the generated game handle in the log. Only the question field click should give the panel focus.
+7. Check `restart.png` and the restart rectangle. A new Python process reads the position saved in the evidence directory. The panel should reopen at the same offset with an empty history.
 
 The check uses a generated Windows client with the game title and class. It passes press, repeat, and release events directly to the keyboard callback.
 Tk generates the clicks on the panel. This checks the bindings without a physical mouse or Windows mouse activation.

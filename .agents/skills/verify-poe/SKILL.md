@@ -42,8 +42,8 @@ The stock check below covers the belt and armour swaps. Run the file, paste, JSO
 ### Gear Check
 
 Use an unlocked Windows desktop with Explorer. The [overlay check](scripts/check_overlay.py) briefly brings a generated game window forward.
-It runs Doctor on the public fixture, drives one real panel, then opens a temporary desktop shortcut twice.
-The screen tests and replays use a non-primary monitor when available. On a single display, including CI, they use that display.
+It runs Doctor on the public fixture, drives the panel, checks its position in a fresh process, then opens a temporary desktop shortcut twice.
+The screen tests and replays require a non-primary monitor. Only single-monitor CI can use the primary display.
 Check the selected monitor and window rectangles in the log. Explorer stays on its own display.
 Run serially. Never send keys to PoE2, replace an installed shortcut, or quit an existing listener.
 
