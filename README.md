@@ -14,9 +14,11 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install PoB2](#insta
    python overlay.py "C:\Builds\My build.xml"
    ```
 
-4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the translucent panel near the upper left of the game without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**.
+4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel near the upper left of the game without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
 5. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
-6. Press **F9** alone in the game or panel to hide or show it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active. Click **Quit** to stop.
+6. Press **F9** alone in the game or panel to hide or show it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active. Click the red **×** to stop.
+
+Reliquary uses original decorations in `assets/` and Windows system fonts. Keep the assets folder beside `overlay.py`.
 
 Gear Check runs in its own process. It never hooks the game renderer. The keyboard listener passes Ctrl+C and F9 through unchanged. Gear Check reads fresh clipboard text at most once per physical press and ignores repeats and injected keys. It skips stale copies, changes of focus and copies owned by another process. When Windows reports no clipboard owner, the overlay relies on PoE2 focus and a fresh clipboard sequence. It cannot identify who wrote that text.
 

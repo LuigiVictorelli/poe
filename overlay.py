@@ -7,22 +7,26 @@ from pathlib import Path
 import subprocess
 from time import monotonic
 import tkinter as tk
+from tkinter import font
 import xml.etree.ElementTree as ET
 
 from chat import ask_codex, compare_item
-from compare import read_build
+from compare import RESISTS, ROWS, available, read_build
 from hotkey import CopyHook, Windows, user
 
 
 NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
-BACKGROUND = "#10151c"
-PANEL = "#1b2430"
-GOLD = "#f1c787"
-MUTED = "#adbbcc"
-INK = "#edf2f7"
+ASSETS = Path(__file__).resolve().with_name("assets")
+CLEAR = "#010203"
+PANEL = "#1c1713"
+GOLD = "#f1d396"
+MUTED = "#c6bcae"
+INK = "#e6ded0"
+GAIN = "#a6e786"
+LOSS = "#ff997e"
 VERDICTS = {
-    "upgrade": ("BETTER", "#74e0b0"),
-    "downgrade": ("WORSE", "#ff9489"),
+    "upgrade": ("BETTER", GAIN),
+    "downgrade": ("WORSE", LOSS),
     "unusable": ("UNUSABLE", "#ffbb79"),
     "unchanged": ("UNCHANGED", MUTED),
 }
@@ -42,7 +46,7 @@ class Panel:
         self.bounds = None
         root.withdraw()
         root.overrideredirect(True)
-        root.attributes("-alpha", 0.87, "-toolwindow", True)
+        root.attributes("-transparentcolor", CLEAR, "-toolwindow", True)
         root.update_idletasks()
         hook.panel = int(root.frame(), 16)
         self.hwnd = w.HWND(hook.panel)
@@ -50,11 +54,11 @@ class Panel:
         if not user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE):
             raise OSError("Cannot set non-activating panel style")
 
-    def type_question(self, event):
+    def type_question(self, entry):
         if (self.bounds is None or not self.hook.windows.client(self.hook.panel)
                 or not user.SetForegroundWindow(self.hwnd)):
             return "break"
-        event.widget.focus_set()
+        entry.focus_set()
 
     def sync(self, copied):
         if self.hook.toggle:
@@ -70,10 +74,18 @@ class Panel:
             return
         x, y, width, height = client
         margin = min(16, width // 32, height // 32)
-        bounds = (x + margin, y + margin, min(410, width - 2 * margin), min(520, height - 2 * margin))
+        for zoom, sample in ((1, 1), (5, 6), (3, 4), (2, 3), (3, 5), (1, 2)):
+            if 536 * zoom <= (width - 2 * margin) * sample and 726 * zoom <= (height - 2 * margin) * sample:
+                break
+        else:
+            zoom, sample = 1, max(536 // width, 726 // height) + 1
+        w = (536 * zoom + sample - 1) // sample
+        h = (726 * zoom + sample - 1) // sample
+        bounds = (x + min(26, (width - w) // 2), y + min(76, (height - h) // 2), w, h)
         if bounds != self.bounds:
             if user.SetWindowPos(self.hwnd, HWND_TOPMOST, *bounds, SWP_NOACTIVATE | SWP_SHOWWINDOW):
                 self.bounds = bounds
+                self.scale = zoom, sample
 
 
 class Overlay:
@@ -84,51 +96,105 @@ class Overlay:
         self.turns = []
         self.engine = ThreadPoolExecutor(max_workers=1)
         self.chat = ThreadPoolExecutor(max_workers=1)
+        self.scale = None
+        self.status = None
         root.title("PoE2  |  Gear check")
-        root.configure(bg=BACKGROUND)
+        root.configure(bg=CLEAR)
         self.panel = Panel(root, hook)
-        root.option_add("*Font", "{Segoe UI} 10")
         root.bind("<Destroy>", self.close)
         for widget in ("Entry", "Text"):
             for paste in ("<<Paste>>", "<<PasteSelection>>"):
                 root.bind_class(widget, paste, lambda event: "break")
 
-        def label(text, color, size=10):
-            widget = tk.Label(root, text=text, bg=BACKGROUND, fg=color, anchor="w", justify="left",
-                              font=("Segoe UI", size), wraplength=320)
-            widget.pack(fill="x", padx=16)
-            return widget
-
-        quit_button = tk.Button(root, text="Quit", bg=PANEL, fg=INK, relief="flat", command=root.destroy)
-        quit_button.place(relx=1, x=-12, y=8, anchor="ne")
-        label("GEAR CHECK    /    F9 to hide", GOLD, 11).pack_configure(pady=(10, 0), padx=(16, 70))
-        label(f"Saved build   ·   {build.stem}", MUTED)
-        self.status = label("In PoE2, hover an item and press Ctrl+C.", INK)
-        self.status.pack_configure(pady=(4, 10))
+        self.art = {name: tk.PhotoImage(file=ASSETS / f"{name}.png")
+                    for name in ("frame", "belt", "crest", "ask")}
+        self.canvas = tk.Canvas(root, bg=CLEAR, highlightthickness=0, borderwidth=0)
+        self.canvas.place(relwidth=1, relheight=1)
+        self.canvas.tag_bind("close", "<Button-1>", lambda event: root.after_idle(root.destroy))
+        self.canvas.tag_bind("close", "<Enter>", lambda event: self.canvas.configure(cursor="hand2"))
+        self.canvas.tag_bind("close", "<Leave>", lambda event: self.canvas.configure(cursor="arrow"))
         self.transcript = tk.Text(root, bg=PANEL, fg=INK, relief="flat", wrap="word",
-                                  padx=15, pady=12, spacing2=2, state="disabled", cursor="arrow",
-                                  height=1, width=1, selectbackground="#3a5367")
-        self.transcript.pack(fill="both", expand=True, padx=12)
+                                  borderwidth=0, highlightthickness=0, padx=0, pady=0,
+                                  state="disabled", cursor="arrow", selectbackground="#584128")
         self.transcript.bind("<Button-1>", lambda event: "break")
-        for tag, color in (("title", GOLD), ("meta", MUTED), ("error", "#ff9489"),
-                           ("author", "#96caff"), *VERDICTS.values()):
-            self.transcript.tag_configure(tag, foreground=color, spacing1=6,
-                                          font=("Segoe UI", 10 if tag == "meta" else 11,
-                                                "normal" if tag == "meta" else "bold"))
-
-        bar = tk.Frame(root, bg=BACKGROUND)
-        bar.pack(fill="x", padx=12, pady=(10, 6))
-        self.question = tk.Entry(bar, bg=PANEL, fg=INK, insertbackground=GOLD, relief="flat")
-        self.question.pack(side="left", fill="x", expand=True, ipady=7)
-        self.question.bind("<Button-1>", self.panel.type_question)
+        self.question = tk.Entry(root, bg="#090705", fg=INK, insertbackground=GOLD, relief="flat",
+                                 borderwidth=0, highlightthickness=0)
+        self.question.bind("<Button-1>", lambda event: self.panel.type_question(self.question))
         self.question.bind("<Return>", self.ask)
-        self.send = tk.Button(bar, text="Ask Codex", bg=GOLD, fg=BACKGROUND, relief="flat",
-                              padx=12, command=self.ask, state="disabled")
-        self.send.pack(side="right", padx=(8, 0))
-        label("Ask sends recent comparisons and chat to Codex.", MUTED, 9)
-        label(NOTICE, MUTED, 9).pack_configure(pady=(6, 12))
-        self.render()
+        self.question.bind("<FocusIn>", lambda event: self.prompt.place_forget())
+        self.question.bind("<FocusOut>", self.show_prompt)
+        self.prompt = tk.Label(self.question, bg="#090705", fg="#ceb079", text="Ask about this swap…",
+                               anchor="w", padx=0, borderwidth=0)
+        self.prompt.bind("<Button-1>", lambda event: self.panel.type_question(self.question))
+        self.send = tk.Button(root, text="Ask Codex", compound="center", relief="flat", cursor="hand2",
+                              borderwidth=0, highlightthickness=0, fg="#ffe6af", disabledforeground=MUTED,
+                              activeforeground="white", bg=PANEL, activebackground=PANEL,
+                              command=self.ask, state="disabled")
         self.tick()
+
+    def show_prompt(self, event=None):
+        if not self.question.get() and self.root.focus_get() != self.question:
+            self.prompt.place(relwidth=1, relheight=1)
+
+    def px(self, value):
+        zoom, sample = self.scale
+        return round(value * zoom / sample)
+
+    def face(self, size, slant="roman", family="Cambria"):
+        key = max(1, self.px(size)), slant, family
+        if key not in self.fonts:
+            self.fonts[key] = font.Font(family=family, size=-key[0], slant=slant)
+        return self.fonts[key]
+
+    def fit(self, text, size, width, family="Cambria"):
+        while size > 14 and self.face(size, family=family).measure(text) > width:
+            size -= 1
+        return self.face(size, family=family)
+
+    def layout(self):
+        self.scale = self.panel.scale
+        self.fonts = {}
+        zoom, sample = self.scale
+        px = self.px
+        self.images = {name: image if zoom == sample else image.zoom(zoom).subsample(sample)
+                       for name, image in self.art.items()}
+        canvas = self.canvas
+        canvas.delete("all")
+        canvas.create_image(0, 0, anchor="nw", image=self.images["frame"])
+        canvas.create_oval(px(466), px(72), px(502), px(108), outline="", tags="close")
+        self.build_label = canvas.create_text(px(268), px(110), font=self.face(18), fill=MUTED)
+        self.hint = canvas.create_text(px(268), px(537), font=self.face(20), fill=GOLD)
+        canvas.create_rectangle(px(40), px(571), px(367), px(612), fill="#090705", outline="#ab8345")
+        self.question.configure(font=self.face(19))
+        self.question.place(x=px(51), y=px(576), width=px(306), height=px(31))
+        self.prompt.configure(font=self.face(18, "italic", "Constantia"))
+        self.show_prompt()
+        self.send.configure(image=self.images["ask"], font=self.face(18))
+        self.send.place(x=px(374), y=px(570), width=px(130), height=px(42))
+        canvas.create_text(px(268), px(632), text="Ask sends recent comparisons and chat to Codex.",
+                           font=self.face(14), fill=MUTED)
+        canvas.create_text(px(268), px(670), text=NOTICE, font=self.face(14), fill=MUTED,
+                           justify="center", width=px(440))
+
+        view = self.transcript
+        view.place(x=px(31), y=px(136), width=px(474), height=px(356))
+        view.configure(font=self.face(18))
+        for tag, color, size in (("title", GOLD, 23), ("meta", MUTED, 17), ("error", LOSS, 18),
+                                 ("author", GOLD, 19), ("body", INK, 18)):
+            view.tag_configure(tag, foreground=color, font=self.face(size), spacing1=px(10),
+                               lmargin1=px(14), lmargin2=px(14), rmargin=px(14))
+        view.tag_configure("replacement", justify="center", font=self.face(21),
+                           spacing1=px(12), spacing3=px(13))
+        view.tag_configure("gold", foreground=GOLD)
+        for tag, bg, size in (("heading", PANEL, 17), ("first", "#222815", 20), ("negative", "#311b13", 20),
+                              ("odd", "#1e1914", 20), ("even", "#130f0c", 20)):
+            view.tag_configure(tag, background=bg, foreground=GOLD if tag == "heading" else INK,
+                               font=self.face(size), lmargin1=px(17), rmargin=px(10),
+                               spacing1=px(5), spacing3=px(5),
+                               tabs=(px(273), "right", px(353), "right", px(457), "right"))
+        view.tag_configure("old", foreground=MUTED)
+        view.tag_configure("gain", foreground=GAIN)
+        view.tag_configure("loss", foreground=LOSS)
 
     def close(self, event):
         if event.widget is self.root:
@@ -142,11 +208,15 @@ class Overlay:
             item = self.hook.take(monotonic())
             if item is not None:
                 self.turns.append({"comparison": self.engine.submit(compare_item, self.build, item)})
-                self.status.configure(text="Ctrl+C   ·   Compare another item")
+                self.status = None
                 changed = True
         except OSError as error:
-            self.status.configure(text=f"{error}. Press Ctrl+C again.")
+            self.status = f"{error}. Press Ctrl+C again."
+            changed = True
         self.panel.sync(copied=item is not None)
+        if self.panel.bounds and self.panel.scale != self.scale:
+            self.layout()
+            changed = True
         for turn in self.turns:
             for key, job in list(turn.items()):
                 if isinstance(job, Future) and job.done():
@@ -159,7 +229,7 @@ class Overlay:
                         del turn[key]
                         turn["error"] = str(error)
                     changed = True
-        if changed:
+        if changed and self.scale:
             self.render()
         self.root.after(30, self.tick)
 
@@ -173,6 +243,67 @@ class Overlay:
         self.turns.append({"question": question, "answer": answer})
         self.render()
 
+    def header(self, item, swap):
+        view, px = self.transcript, self.px
+        name, _, base = item.partition(", ")
+        slot = swap["slot"]
+        verdict, color = VERDICTS[swap["verdict"]]
+        band = tk.Canvas(view, width=px(474), height=px(99), bg="#302315",
+                         borderwidth=0, highlightthickness=0)
+        band.bind("<MouseWheel>", lambda event: view.yview_scroll(-event.delta, "pixels"))
+        art = "belt" if slot == "Belt" else "crest"
+        band.create_image(0, 0, image=self.images[art], anchor="nw")
+        left = px(105)
+        badge = band.create_text(px(460), px(49), anchor="e", text=verdict,
+                                 font=self.face(23 if len(verdict) <= 6 else 18, family="Constantia"), fill=color)
+        width = band.bbox(badge)[0] - left - px(9)
+        subtitle = base if slot == "Belt" and base else "  ·  ".join(filter(None, (base, slot)))
+        y = 0
+        for text, size, ink in ((name, 27, "#ffe08a"), (subtitle, 21, MUTED)):
+            line = band.create_text(left, y, anchor="nw", width=width, text=text, fill=ink,
+                                    font=self.fit(text, size, width, "Constantia"), tags="item")
+            y = band.bbox(line)[3] + px(3)
+        band.configure(height=max(px(99), y + px(8)))
+        band.move("item", 0, max(px(4), (px(99) - y) // 2))
+        view.window_create("end", window=band)
+        view.insert("end", "\n")
+        replaced, _, old_base = (swap["replaced"] or "empty slot").partition(", ")
+        if old_base and old_base != base:
+            replaced = swap["replaced"]
+        view.insert("end", "Replaces ", "replacement", replaced + "\n", ("replacement", "gold"))
+
+    def table(self, swap):
+        view = self.transcript
+        before, after = swap["before"], swap["after"]
+        count = 0
+        for key, label, places in sorted(ROWS, key=lambda row: row[0].startswith("Mana")):
+            if not available(before, after, key):
+                continue
+            old, new = before[key], after[key]
+            if round(new - old, places) == 0:
+                continue
+            gain = (new > old) != (key == "ManaPerSecondCost")
+            tag = "odd" if count % 2 else "even"
+            if not count:
+                view.insert("end", "STAT\tNOW\tNEW\tCHANGE\n", "heading")
+                tag = "first" if gain else "negative"
+            unit = "%" if key in RESISTS else ""
+            label = " ".join(word[0].upper() + word[1:] for word in label.split())
+            current, proposed = f"{old:,.{places}f}{unit}", f"{new:,.{places}f}{unit}"
+            delta = f"{new-old:+,.{places}f}{unit}"
+            size = 20
+            while size > 11:
+                measure = self.face(size).measure
+                if (measure(label) + measure(current) <= self.px(246) and
+                        measure(proposed) <= self.px(71) and measure(delta) <= self.px(95)):
+                    break
+                size -= 1
+            style = f"row{size}"
+            view.tag_configure(style, font=self.face(size))
+            view.insert("end", label + "\t", (tag, style), current, (tag, style, "old"),
+                        f"\t{proposed}\t", (tag, style), delta + "\n", (tag, style, "gain" if gain else "loss"))
+            count += 1
+
     def render(self):
         while len(self.turns) > 12:
             if any("comparison" in turn for turn in self.turns[1:]):
@@ -181,15 +312,19 @@ class Overlay:
                 self.turns.pop(1)
         view = self.transcript
         view.configure(state="normal")
+        for header in view.winfo_children():
+            header.destroy()
         view.delete("1.0", "end")
 
-        def line(text, tag=""):
+        def line(text, tag="body"):
             view.insert("end", text + "\n", tag)
 
         ready = False
         pending = False
+        build = f"Saved build  ·  {self.build.stem}"
         if not self.turns:
             line("Compare with equipped gear", "title")
+            line("In PoE2, hover an item and press Ctrl+C.")
             line("One clipboard read per Ctrl+C in Path of Exile 2. The comparison uses the gear saved in your build.")
             line("Ask a follow-up", "author")
             line("Click the field below to type a question. Press Enter to send.")
@@ -210,13 +345,16 @@ class Overlay:
                 line(turn["answer"])
             else:
                 result = turn["comparison"]
-                line(result["item"], "title")
-                line(f"{result['ascendancy']}  ·  {result['skill']}", "meta")
+                build = f"{result['ascendancy']} · {result['skill']}"
+                if turn is not self.turns[-1]:
+                    line(build, "meta")
                 for swap in result["comparisons"]:
-                    tag, _ = VERDICTS[swap["verdict"]]
-                    line(f"{tag}   /   {swap['slot']}", tag)
-                    line(f"Replaces {swap['replaced'] or 'empty slot'}")
-                    line(swap["reason"])
+                    self.header(result["item"], swap)
+                    if swap["verdict"] == "unusable":
+                        line(swap["reason"], "error")
+                    self.table(swap)
+                    if swap["verdict"] != "unusable":
+                        line(swap["reason"])
                     for factor in swap["factors"]:
                         if factor != swap["reason"]:
                             line(factor)
@@ -225,6 +363,14 @@ class Overlay:
                 for detail in result["tooltip"]:
                     if "not supported" in detail.lower():
                         line(detail, "meta")
+        build_font = self.fit(build, 18, self.px(390))
+        while build and build_font.measure(build) > self.px(390):
+            build = build[:-2] + "…" if len(build) > 1 else ""
+        self.canvas.itemconfigure(self.build_label, text=build, font=build_font)
+        action = "another item" if self.turns else "an item"
+        hint = (self.status or f"Ctrl+C to compare {action}") + "   ·   F9 to hide"
+        self.canvas.itemconfigure(self.hint, text=hint, font=self.fit(hint, 20, self.px(460)),
+                                  fill=LOSS if self.status else GOLD)
         view.configure(state="disabled")
         if self.turns and "comparison" in self.turns[-1]:
             view.yview(start)
