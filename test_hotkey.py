@@ -69,7 +69,23 @@ class CopyTest(unittest.TestCase):
 class ClipboardTest(unittest.TestCase):
     @patch("hotkey.user")
     @patch("hotkey.kernel")
+    def test_ownerless_clipboard_requires_current_sequence(self, kernel, user):
+        user.GetClipboardOwner.return_value = None
+        text = ctypes.create_unicode_buffer("item")
+        kernel.GlobalSize.return_value = ctypes.sizeof(text)
+        kernel.GlobalLock.return_value = ctypes.addressof(text)
+        windows = Windows()
+        windows.sequence = Mock(return_value=2)
+        with self.assertRaises(OSError):
+            windows.read(42, 1)
+        user.GetClipboardData.assert_not_called()
+        self.assertEqual(windows.read(42, 2), "item")
+        user.GetClipboardData.assert_called_once_with(13)
+
+    @patch("hotkey.user")
+    @patch("hotkey.kernel")
     def test_read_only_once_while_owned_by_game(self, kernel, user):
+        user.GetClipboardOwner.return_value = 123
         text = ctypes.create_unicode_buffer("Item Class: Belts\r\nRarity: Rare\0padding")
         kernel.GlobalSize.return_value = ctypes.sizeof(text)
         kernel.GlobalLock.return_value = ctypes.addressof(text)
