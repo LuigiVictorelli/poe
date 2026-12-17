@@ -1,3 +1,5 @@
+import argparse
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -6,9 +8,36 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from live import LiveGear, build_path, sync
+from install import install
+from live import LiveGear, build_path, parse_source, sync
 from poe_api import ApiError
 from test_client_log import AREA, LEVEL
+
+
+class SourceTest(unittest.TestCase):
+    def parse(self, *args, default=None):
+        with patch("sys.argv", ["overlay.py", *args]), patch("sys.stderr", io.StringIO()):
+            return parse_source(argparse.ArgumentParser(), default=default)
+
+    def test_sources_are_mutually_exclusive(self):
+        self.assertEqual(self.parse("build.txt").build, Path("build.txt"))
+        self.assertEqual(self.parse(default=Path("build.xml")).build, Path("build.xml"))
+        for args in ((), ("--live", ""), ("build.xml", "--live", "Example"), ("build.xml", "--client-log", "log")):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.parse(*args)
+
+    @patch("install.subprocess.run")
+    def test_shortcut_keeps_the_selected_source(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, "Gear Check.lnk", "")
+        source = self.parse("--live", "Éxample", "--client-log", "Test Game/Client.txt")
+        install(source.build, live=source.live, client_log=source.client_log)
+        arguments = run.call_args.kwargs["env"]["GEAR_ARGUMENTS"]
+        self.assertEqual(arguments, f'"{Path("overlay.py").resolve()}" --live Éxample '
+                                    f'--client-log "{source.client_log.resolve()}"')
+        save = Path("fixtures/stormweaver.xml")
+        install(save)
+        self.assertEqual(run.call_args.kwargs["env"]["GEAR_ARGUMENTS"],
+                         f'"{Path("overlay.py").resolve()}" "{save.resolve()}"')
 
 
 class LiveTest(unittest.TestCase):

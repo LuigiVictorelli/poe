@@ -16,6 +16,21 @@ from live_build import import_character
 from poe_api import ApiError, download, settings_path
 
 
+def parse_source(parser, *, default=None):
+    source = parser.add_mutually_exclusive_group(required=default is None)
+    source.add_argument("build", type=Path, nargs="?", help="saved PoB2 XML or export code")
+    source.add_argument("--live", metavar="NAME", help="sync this PoE2 character instead of reading a saved build")
+    parser.add_argument("--client-log", type=Path, help="override automatic PoE2 Client.txt discovery with --live")
+    args = parser.parse_args()
+    if args.live is not None and not args.live.strip():
+        parser.error("--live needs a character name")
+    if not args.live:
+        if args.client_log:
+            parser.error("--client-log requires --live")
+        args.build = args.build or default
+    return args
+
+
 def build_path(name):
     folder = Path(os.getenv("LOCALAPPDATA", "")) / "poe/live"
     if not folder.is_absolute() or folder.resolve() != folder or any(

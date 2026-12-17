@@ -1,4 +1,4 @@
-"""Show PoE2 item comparisons and ask Codex about the saved build."""
+"""Compare PoE2 items with a saved build or live character and ask Codex about the results."""
 
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 from chat import ask_codex, compare_item
 from compare import RESISTS, ROWS, available, read_build
 from hotkey import CopyHook, Windows, user
+from live import LiveGear, build_path, parse_source
 from tray import tray
 from workers import Workers
 
@@ -166,7 +167,7 @@ class Panel:
 
 
 class Overlay:
-    def __init__(self, root, build, hook, position_path=None):
+    def __init__(self, root, build, hook, position_path=None, *, live=None, client_log=None):
         self.build = build
         self.hook = hook
         self.root = root
@@ -179,6 +180,8 @@ class Overlay:
         root.configure(bg=CLEAR)
         self.panel = Panel(root, hook, position_path)
         self.workers = Workers()
+        self.live = LiveGear(live, client_log, self.workers.run) if live else None
+        self.waiting_item = None
         self.quitting = False
         root.protocol("WM_DELETE_WINDOW", self.close_window)
         root.bind("<Destroy>", self.close)
@@ -214,6 +217,10 @@ class Overlay:
                               borderwidth=0, highlightthickness=0, fg="#ffe6af", disabledforeground=MUTED,
                               activeforeground="white", bg=PANEL, activebackground=PANEL,
                               command=self.ask, state="disabled")
+        if self.live:
+            self.refresh = tk.Button(root, text="Refresh", cursor="hand2", command=self.live.refresh,
+                                     bg="#302315", fg=GOLD, activebackground=PANEL, activeforeground=INK,
+                                     relief="flat", borderwidth=0, highlightthickness=0)
         self.tick()
 
     def show_prompt(self, event=None):
@@ -235,6 +242,12 @@ class Overlay:
             size -= 1
         return self.face(size, family=family)
 
+    def set_label(self, label, text, width, color=MUTED):
+        face = self.fit(text, 18, self.px(width))
+        while text and face.measure(text) > self.px(width):
+            text = text[:-2] + "…" if len(text) > 1 else ""
+        self.canvas.itemconfigure(label, text=text, font=face, fill=color)
+
     def layout(self):
         self.scale = self.panel.scale
         self.fonts = {}
@@ -248,7 +261,12 @@ class Overlay:
         canvas.create_rectangle(0, 0, px(536), px(96), outline="", tags="drag")
         canvas.create_oval(px(466), px(72), px(502), px(108), outline="", tags="close")
         self.build_label = canvas.create_text(px(268), px(110), font=self.face(18), fill=MUTED)
-        self.hint = canvas.create_text(px(268), px(537), font=self.face(20), fill=GOLD)
+        if self.live:
+            self.live_labels = None
+            self.zone_label = canvas.create_text(px(268), px(133))
+            self.refresh.configure(font=self.face(18))
+            self.refresh.place(x=px(399), y=px(520), width=px(96), height=px(34))
+        self.hint = canvas.create_text(px(211 if self.live else 268), px(537), font=self.face(20), fill=GOLD)
         canvas.create_rectangle(px(40), px(571), px(367), px(612), fill="#090705", outline="#ab8345")
         self.question.configure(font=self.face(19))
         self.question.place(x=px(51), y=px(576), width=px(306), height=px(31))
@@ -262,7 +280,8 @@ class Overlay:
                            justify="center", width=px(440))
 
         view = self.transcript
-        view.place(x=px(31), y=px(136), width=px(474), height=px(356))
+        top = 151 if self.live else 136
+        view.place(x=px(31), y=px(top), width=px(474), height=px(492 - top))
         view.configure(font=self.face(18))
         for tag, color, size in (("title", GOLD, 23), ("meta", MUTED, 17), ("error", LOSS, 18),
                                  ("author", GOLD, 19), ("body", INK, 18)):
@@ -295,25 +314,41 @@ class Overlay:
         if event.widget is self.root:
             self.root.after_cancel(self.next_tick)
             self.workers.close()
+            if self.live:
+                self.live.close()
             self.engine.shutdown(wait=False, cancel_futures=True)
             self.chat.shutdown(wait=False, cancel_futures=True)
 
     def tick(self):
         changed = False
+        now = monotonic()
+        if self.live:
+            self.live.tick(now)
         item = None
         try:
-            item = self.hook.take(monotonic())
-            if item is not None:
-                self.turns.append({"comparison": self.engine.submit(compare_item, self.build, item, self.workers.run)})
-                self.status = None
-                changed = True
+            item = self.hook.take(now)
         except OSError as error:
             self.status = f"{error}. Press Ctrl+C again."
             changed = True
         self.panel.sync(copied=item is not None)
+        if item is not None:
+            self.waiting_item = item
+            self.status = "Waiting for live gear"
+            changed = True
+        if self.waiting_item is not None and (not self.live or self.live.synced_level):
+            job = self.engine.submit(compare_item, self.build, self.waiting_item, self.workers.run)
+            self.turns.append({"comparison": job})
+            self.waiting_item = self.status = None
+            changed = True
         if self.panel.bounds and self.panel.scale != self.scale:
             self.layout()
             changed = True
+        if self.live and self.scale:
+            labels = self.live.labels()
+            if labels != self.live_labels:
+                self.live_labels = labels
+                self.set_label(self.build_label, labels[0], 390, LOSS if self.live.error else MUTED)
+                self.set_label(self.zone_label, labels[1], 470)
         for turn in self.turns:
             for key, job in list(turn.items()):
                 if isinstance(job, Future) and job.done():
@@ -422,7 +457,10 @@ class Overlay:
         if not self.turns:
             line("Compare with equipped gear", "title")
             line("In PoE2, hover an item and press Ctrl+C.")
-            line("One clipboard read per Ctrl+C in Path of Exile 2. The comparison uses the gear saved in your build.")
+            if self.live:
+                line("Gear refreshes on zone changes and level-ups. Click Refresh after changing equipment.")
+            else:
+                line("One clipboard read per Ctrl+C in Path of Exile 2. The comparison uses the gear saved in your build.")
             line("Ask a follow-up", "author")
             line("Click the field below to type a question. Press Enter to send.")
         for turn in self.turns:
@@ -443,7 +481,7 @@ class Overlay:
             else:
                 result = turn["comparison"]
                 build = f"{result['ascendancy']} · {result['skill']}"
-                if turn is not self.turns[-1]:
+                if self.live or turn is not self.turns[-1]:
                     line(build, "meta")
                 for swap in result["comparisons"]:
                     self.header(result["item"], swap)
@@ -460,13 +498,11 @@ class Overlay:
                 for detail in result["tooltip"]:
                     if "not supported" in detail.lower():
                         line(detail, "meta")
-        build_font = self.fit(build, 18, self.px(390))
-        while build and build_font.measure(build) > self.px(390):
-            build = build[:-2] + "…" if len(build) > 1 else ""
-        self.canvas.itemconfigure(self.build_label, text=build, font=build_font)
+        if not self.live:
+            self.set_label(self.build_label, build, 390)
         action = "another item" if self.turns else "an item"
         hint = (self.status or f"Ctrl+C to compare {action}") + "   ·   F9 to hide"
-        self.canvas.itemconfigure(self.hint, text=hint, font=self.fit(hint, 20, self.px(460)),
+        self.canvas.itemconfigure(self.hint, text=hint, font=self.fit(hint, 20, self.px(340 if self.live else 460)),
                                   fill=LOSS if self.status else GOLD)
         view.configure(state="disabled")
         if self.turns and "comparison" in self.turns[-1]:
@@ -478,15 +514,18 @@ class Overlay:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("build", type=Path, help="saved PoB2 XML or export code")
-    args = parser.parse_args()
+    args = parse_source(parser)
     try:
-        read_build(args.build)
+        if args.live:
+            args.build = build_path(args.live)
+        else:
+            read_build(args.build)
         with CopyHook(Windows()) as hook:
             root = tk.Tk()
             data = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "poe"
-            overlay = Overlay(root, args.build, hook, position_path=data / "gear-check-position.txt")
-            with tray(ASSETS / "icon.ico", args.build.stem, overlay.quit):
+            overlay = Overlay(root, args.build, hook, position_path=data / "gear-check-position.txt",
+                              live=args.live, client_log=args.client_log)
+            with tray(ASSETS / "icon.ico", args.live or args.build.stem, overlay.quit):
                 root.mainloop()
     except (OSError, ValueError, ET.ParseError, tk.TclError) as error:
         if sys.stderr is None:
