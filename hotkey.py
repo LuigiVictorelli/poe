@@ -58,7 +58,8 @@ class Windows:
         if not user.OpenClipboard(None):
             raise OSError("Clipboard busy")
         try:
-            if window_pid(user.GetClipboardOwner()) != pid or self.sequence() != sequence:
+            owner = user.GetClipboardOwner()
+            if self.sequence() != sequence or (owner and window_pid(owner) != pid):
                 raise OSError("Clipboard changed outside PoE2")
             handle = user.GetClipboardData(CF_UNICODETEXT)
             size = kernel.GlobalSize(handle) if handle else 0
