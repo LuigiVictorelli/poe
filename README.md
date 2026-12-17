@@ -18,10 +18,11 @@ Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared e
 
    Run the installer again to change saves or after moving the project. With no argument, it uses `builds/UigBot-Stormweaver.xml`. To start from a terminal, run `python overlay.py "C:\Builds\My build.xml"`. Only one listener runs per Windows session.
 
-4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel near the upper left of the game without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
-5. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
-6. Click the red **×** to hide the panel. Press **F9** alone in the game or panel to show or hide it. The panel follows the game as you move or resize it and disappears while another app is active. Hiding keeps history and copy detection active.
-7. To stop Gear Check, right-click its tray icon and choose **Quit**. This cancels any comparison or Codex request in progress.
+4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
+5. Drag the **Gear Check** title to move the panel. The panel keeps its distance from the game's upper-left corner when you move or resize the window. It stays inside the monitor's work area. Gear Check saves the position in `%LOCALAPPDATA%\poe\gear-check-position.txt` and restores it on restart.
+6. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
+7. Click the red **×** to hide the panel. Press **F9** alone in the game or panel to show or hide it. The panel disappears while another app is active. Hiding keeps history and copy detection active.
+8. To stop Gear Check, right-click its tray icon and choose **Quit**. This cancels any comparison or Codex request in progress.
 
 Reliquary uses original decorations in `assets/` and Windows system fonts. Keep the assets folder beside `overlay.py`.
 

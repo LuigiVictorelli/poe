@@ -2,6 +2,7 @@ from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w
 from math import ceil
+import os
 from typing import NamedTuple
 
 
@@ -56,11 +57,11 @@ class Monitor(NamedTuple):
         self.check(label, hwnd)
 
 
-def choose_monitor(displays):
+def choose_monitor(displays, *, ci=False):
     for monitor, primary in displays:
-        if not primary or len(displays) == 1:
+        if not primary or (ci and len(displays) == 1):
             return monitor
-    raise RuntimeError(f"No eligible monitor in {displays}")
+    raise RuntimeError(f"Desktop checks need a non-primary monitor outside single-display CI: {displays}")
 
 
 @contextmanager
@@ -83,7 +84,7 @@ def verification_monitor():
         info = MonitorInfo(c.sizeof(MonitorInfo))
         if not user.GetMonitorInfoW(w.HMONITOR(handle), c.byref(info)):
             return False
-        area = info.monitor
+        area = info.work
         displays.append((Monitor(area.left, area.top, area.right, area.bottom),
                          bool(info.flags & MONITORINFOF_PRIMARY)))
         return True
@@ -91,8 +92,9 @@ def verification_monitor():
     with physical_pixels():
         if not user.EnumDisplayMonitors(None, None, collect, 0):
             raise c.WinError(c.get_last_error())
-        monitor = choose_monitor(displays)
-        print("Verification monitor", tuple(monitor), "sole display" if len(displays) == 1 else "non-primary")
+        monitor = choose_monitor(displays, ci=os.environ.get("CI", "").lower() in ("true", "1"))
+        print("Verification monitor", tuple(monitor), "work area",
+              "sole display on CI" if len(displays) == 1 else "non-primary")
         yield monitor
 
 
@@ -133,6 +135,22 @@ def panel_bounds(client):
     left = x + min(26, (width - pw) // 2)
     top = y + min(76, (height - ph) // 2)
     return left, top, left + pw, top + ph
+
+
+def drag(app, dx, dy, *, x=268, y=64, held=None):
+    app.root.update()
+    x, y = app.px(x), app.px(y)
+    canvas = app.canvas
+    end_x = canvas.winfo_rootx() + x + dx
+    end_y = canvas.winfo_rooty() + y + dy
+    canvas.event_generate("<Motion>", x=x, y=y)
+    canvas.event_generate("<Button-1>", x=x, y=y)
+    canvas.event_generate("<B1-Motion>", x=x + dx, y=y + dy)
+    if held:
+        held()
+    else:
+        app.root.update()
+    canvas.event_generate("<ButtonRelease-1>", x=end_x - canvas.winfo_rootx(), y=end_y - canvas.winfo_rooty())
 
 
 def click_close(app):

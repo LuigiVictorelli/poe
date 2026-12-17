@@ -2,7 +2,9 @@
 
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
+import ctypes as c
 from ctypes import wintypes as w
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -41,13 +43,56 @@ WS_EX_NOACTIVATE = 0x08000000
 SWP_NOACTIVATE = 0x10
 SWP_SHOWWINDOW = 0x40
 HWND_TOPMOST = w.HWND(-1)
+MONITOR_DEFAULTTONEAREST = 2
+
+
+class MonitorInfo(c.Structure):
+    _fields_ = [("size", w.DWORD), ("monitor", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+
+
+user.MonitorFromRect.argtypes = [c.POINTER(w.RECT), w.DWORD]
+user.MonitorFromRect.restype = w.HMONITOR
+user.GetMonitorInfoW.argtypes = [w.HMONITOR, c.POINTER(MonitorInfo)]
+
+
+def work_area(x, y, width, height):
+    info = MonitorInfo(c.sizeof(MonitorInfo))
+    game = w.RECT(x, y, x + width, y + height)
+    monitor = user.MonitorFromRect(c.byref(game), MONITOR_DEFAULTTONEAREST)
+    if monitor and user.GetMonitorInfoW(monitor, c.byref(info)):
+        area = info.work
+        if area.right > area.left and area.bottom > area.top:
+            return area.left, area.top, area.right, area.bottom
+    return x, y, x + width, y + height
+
+
+def read_offset(path):
+    try:
+        dx, dy = path.read_text(encoding="ascii").split()
+        return int(dx), int(dy)
+    except (OSError, ValueError):
+        return None
+
+
+def write_offset(path, offset):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        draft = path.with_name(path.name + ".tmp")
+        draft.write_text(f"{offset[0]} {offset[1]}\n", encoding="ascii")
+        draft.replace(path)
+    except OSError:
+        pass
 
 
 class Panel:
-    def __init__(self, root, hook):
+    def __init__(self, root, hook, position_path=None):
         self.hook = hook
         self.enabled = False
         self.bounds = None
+        self.grab = None
+        self.position_path = position_path
+        self.offset = read_offset(position_path) if position_path else None
+        self.drag_offset = None
         root.withdraw()
         root.update_idletasks()
         root.overrideredirect(True)
@@ -65,7 +110,7 @@ class Panel:
             return "break"
         entry.focus_set()
 
-    def sync(self, copied):
+    def sync(self, copied, drag_origin=None):
         if self.hook.toggle:
             self.hook.toggle = False
             self.enabled = not self.enabled
@@ -75,26 +120,53 @@ class Panel:
         if not client:
             if self.bounds is not None:
                 user.ShowWindow(self.hwnd, 0)
+                self.grab = self.drag_offset = None
                 self.bounds = None
             return
         x, y, width, height = client
+        left, top, right, bottom = work_area(*client)
+        room_w, room_h = min(width, right - left), min(height, bottom - top)
         margin = min(16, width // 32, height // 32)
         for zoom, sample in ((1, 1), (5, 6), (3, 4), (2, 3), (3, 5), (1, 2)):
-            if 536 * zoom <= (width - 2 * margin) * sample and 726 * zoom <= (height - 2 * margin) * sample:
+            if (536 * zoom <= min(width - 2 * margin, room_w) * sample
+                    and 726 * zoom <= min(height - 2 * margin, room_h) * sample):
                 break
         else:
-            zoom, sample = 1, max(536 // width, 726 // height) + 1
+            zoom, sample = 1, max(536 // room_w, 726 // room_h) + 1
         w = (536 * zoom + sample - 1) // sample
         h = (726 * zoom + sample - 1) // sample
-        bounds = (x + min(26, (width - w) // 2), y + min(76, (height - h) // 2), w, h)
+        default = min(26, (width - w) // 2), min(76, (height - h) // 2)
+        dx, dy = self.drag_offset or self.offset or default
+        px, py = drag_origin or (x + dx, y + dy)
+        bounds = (max(left, min(px, right - w)), max(top, min(py, bottom - h)), w, h)
         if bounds != self.bounds:
             if user.SetWindowPos(self.hwnd, HWND_TOPMOST, *bounds, SWP_NOACTIVATE | SWP_SHOWWINDOW):
                 self.bounds = bounds
                 self.scale = zoom, sample
+        if drag_origin is not None:
+            self.drag_offset = self.bounds[0] - x, self.bounds[1] - y
+
+    def press(self, event):
+        if self.bounds:
+            self.grab = event.x, event.y
+
+    def drag(self, event):
+        if not self.grab:
+            return
+        origin = event.x_root - self.grab[0], event.y_root - self.grab[1]
+        if origin != self.bounds[:2]:
+            self.sync(False, drag_origin=origin)
+
+    def release(self, event):
+        self.grab = None
+        if self.drag_offset is not None:
+            self.offset, self.drag_offset = self.drag_offset, None
+            if self.position_path:
+                write_offset(self.position_path, self.offset)
 
 
 class Overlay:
-    def __init__(self, root, build, hook):
+    def __init__(self, root, build, hook, position_path=None):
         self.build = build
         self.hook = hook
         self.root = root
@@ -105,7 +177,7 @@ class Overlay:
         self.status = None
         root.title("PoE2  |  Gear check")
         root.configure(bg=CLEAR)
-        self.panel = Panel(root, hook)
+        self.panel = Panel(root, hook, position_path)
         self.workers = Workers()
         self.quitting = False
         root.protocol("WM_DELETE_WINDOW", self.close_window)
@@ -119,8 +191,12 @@ class Overlay:
         self.canvas = tk.Canvas(root, bg=CLEAR, highlightthickness=0, borderwidth=0)
         self.canvas.place(relwidth=1, relheight=1)
         self.canvas.tag_bind("close", "<Button-1>", self.close_window)
-        self.canvas.tag_bind("close", "<Enter>", lambda event: self.canvas.configure(cursor="hand2"))
-        self.canvas.tag_bind("close", "<Leave>", lambda event: self.canvas.configure(cursor="arrow"))
+        self.canvas.tag_bind("drag", "<Button-1>", self.panel.press)
+        self.canvas.bind("<B1-Motion>", self.panel.drag)
+        self.canvas.bind("<ButtonRelease-1>", self.panel.release)
+        for tag, cursor in (("drag", "fleur"), ("close", "hand2")):
+            self.canvas.tag_bind(tag, "<Enter>", lambda event, cursor=cursor: self.canvas.configure(cursor=cursor))
+            self.canvas.tag_bind(tag, "<Leave>", lambda event: self.canvas.configure(cursor="arrow"))
         self.transcript = tk.Text(root, bg=PANEL, fg=INK, relief="flat", wrap="word",
                                   borderwidth=0, highlightthickness=0, padx=0, pady=0,
                                   state="disabled", cursor="arrow", selectbackground="#584128")
@@ -169,6 +245,7 @@ class Overlay:
         canvas = self.canvas
         canvas.delete("all")
         canvas.create_image(0, 0, anchor="nw", image=self.images["frame"])
+        canvas.create_rectangle(0, 0, px(536), px(96), outline="", tags="drag")
         canvas.create_oval(px(466), px(72), px(502), px(108), outline="", tags="close")
         self.build_label = canvas.create_text(px(268), px(110), font=self.face(18), fill=MUTED)
         self.hint = canvas.create_text(px(268), px(537), font=self.face(20), fill=GOLD)
@@ -407,7 +484,8 @@ def main():
         read_build(args.build)
         with CopyHook(Windows()) as hook:
             root = tk.Tk()
-            overlay = Overlay(root, args.build, hook)
+            data = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "poe"
+            overlay = Overlay(root, args.build, hook, position_path=data / "gear-check-position.txt")
             with tray(ASSETS / "icon.ico", args.build.stem, overlay.quit):
                 root.mainloop()
     except (OSError, ValueError, ET.ParseError, tk.TclError) as error:

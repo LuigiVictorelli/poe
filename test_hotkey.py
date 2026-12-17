@@ -106,6 +106,17 @@ class CopyTest(unittest.TestCase):
 
 
 class PanelTest(unittest.TestCase):
+    @patch("overlay.work_area", Mock(return_value=(-800, -600, 0, -40)))
+    @patch("overlay.user")
+    def test_first_show_fits_work_area_even_if_game_extends_off_screen(self, user):
+        root = Mock()
+        root.frame.return_value = "0x123"
+        hook = CopyHook(Mock())
+        hook.windows.client.return_value = -980, -750, 1280, 900
+        panel = Panel(root, hook)
+        panel.sync(True)
+        self.assertEqual(user.SetWindowPos.call_args.args[2:6], (-800, -600, 402, 545))
+
     @patch("hotkey.user")
     @patch("hotkey.is_game", side_effect=lambda hwnd: hwnd == 42)
     def test_panel_keeps_game_bounds_but_cannot_arm_copy(self, is_game, user):
@@ -131,6 +142,7 @@ class PanelTest(unittest.TestCase):
         self.assertFalse(windows.in_scope(99))
         self.assertIsNone(windows.client(99))
 
+    @patch("overlay.work_area", Mock(return_value=(-1920, 0, 1920, 1080)))
     @patch("overlay.user")
     def test_copy_reveals_follows_and_only_entry_activates(self, user):
         root = Mock()
