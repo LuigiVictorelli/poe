@@ -40,6 +40,8 @@ Read the [feature map](features/README.md). Run both sections for full coverage.
 
 Use an unlocked Windows desktop with Explorer. The [overlay check](scripts/check_overlay.py) briefly brings a generated game window forward.
 It runs Doctor on the public fixture, drives one real panel, then opens a temporary desktop shortcut twice.
+The screen tests and replays use a non-primary monitor when available. On a single display, including CI, they use that display.
+Check the selected monitor and window rectangles in the log. Explorer stays on its own display.
 Run serially. Never send keys to PoE2, replace an installed shortcut, or quit an existing listener.
 
 ```powershell

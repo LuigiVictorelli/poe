@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 import comtypes.client
 import win32api
@@ -52,6 +53,16 @@ def registered(tray):
     return c.windll.shell32.Shell_NotifyIconGetRect(c.byref(icon), c.byref(w.RECT())) >= 0
 
 
+def remove_shortcut(link):
+    try:
+        link.unlink()
+    except PermissionError as error:
+        if error.winerror != 32:
+            raise
+        return False
+    return True
+
+
 @contextmanager
 def launch(link, expected=0):
     result = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpFile=str(link), nShow=1)
@@ -95,7 +106,7 @@ def invoke(item):
     item.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
 
 
-def tray_quit(pid, tip):
+def tray_quit(pid, tip, monitor):
     bar = gui.FindWindow("Shell_TrayWnd", None)
 
     def overflow():
@@ -121,6 +132,7 @@ def tray_quit(pid, tip):
         item.QueryInterface(uia.IUIAutomationElement3).ShowContextMenu()
         menu = wait("Gear Check context menu", lambda: window(pid, "#32768"))
         quit_item = wait("Quit", lambda: find(menu, uia.UIA_NamePropertyId, "Quit"))
+        monitor.check("Tray Quit menu", menu)
         print("Menu PID", pid, quit_item.CurrentName)
         invoke(quit_item)
     finally:
@@ -135,7 +147,7 @@ def tray_quit(pid, tip):
             print("Closed hidden icons")
 
 
-def check_desktop(build):
+def check_desktop(build, monitor):
     desktop = shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0)
     with tempfile.TemporaryDirectory(prefix="GearCheck-", dir=desktop) as folder:
         temp = Path(folder)
@@ -148,30 +160,40 @@ def check_desktop(build):
                 or shortcut.Arguments != f'"{Path.cwd() / "overlay.py"}" "{save}"'
                 or Path(shortcut.WorkingDirectory) != Path.cwd()):
             raise RuntimeError("Unexpected shortcut target, build or working directory")
-        name = CopyHook.instance_name
-        if listener(name):
-            name += "-" + temp.name
+        del shortcut
+        name = CopyHook.instance_name + "-" + temp.name
+        if listener(CopyHook.instance_name):
             print("Existing listener preserved. Test mutex", name)
-            (temp / "sitecustomize.py").write_text(
-                f"import hotkey\nhotkey.CopyHook.instance_name = {name!r}\n", encoding="utf-8")
-            os.environ["PYTHONPATH"] = os.pathsep.join([folder, str(Path.cwd())])
-        with launch(link) as pid:
+        x = (monitor.left + monitor.right) // 2
+        y = (monitor.top + monitor.bottom) // 2
+        (temp / "sitecustomize.py").write_text(
+            "from hotkey import CopyHook\n"
+            "from verify_screen import position_shortcut_popups\n"
+            f"CopyHook.instance_name = {name!r}\n"
+            f"position_shortcut_popups({x}, {y})\n", encoding="utf-8")
+        path = os.pathsep.join([folder, str(Path.cwd())])
+        with patch.dict(os.environ, PYTHONPATH=path), launch(link) as pid:
             tray = wait("tray owner", lambda: window(pid, "Static", "Gear Check"))
             panel = wait("hidden panel", lambda: window(pid, "TkTopLevel", "PoE2  |  Gear check"))
             print("Panel", panel, "tray owner", tray, "mutex", name)
             if gui.IsWindowVisible(panel) or not listener(name):
                 raise RuntimeError("Expected a hidden panel and active listener")
+            monitor.place("Shortcut panel", panel)
             with launch(link, 2) as second:
-                dialog = wait("second launch error", lambda: window(second, "#32770"))
+                dialog = wait("second launch error", lambda: window(second, "#32770", "Gear Check"))
+                wait("visible second launch error", lambda: gui.IsWindowVisible(dialog))
+                monitor.check("Duplicate launch dialog", dialog)
                 message = wait("already running message", lambda: find(
                     dialog, uia.UIA_NamePropertyId, "Gear Check is already running"))
                 print("Second launch", message.CurrentName)
                 invoke(find(dialog, uia.UIA_ControlTypePropertyId, uia.UIA_ButtonControlTypeId))
             if not gui.IsWindow(panel) or not listener(name):
                 raise RuntimeError("Relaunch stopped the first instance")
+            monitor.check("Panel after relaunch", panel)
             wait("tray icon registration", lambda: registered(tray))
-            tray_quit(pid, f"Gear Check | {save.stem}")
+            tray_quit(pid, f"Gear Check | {save.stem}", monitor)
         wait("tray icon removal", lambda: not registered(tray))
         if gui.IsWindow(panel) or gui.IsWindow(tray) or listener(name):
             raise RuntimeError("Panel, tray owner or listener survived Quit")
+        wait("Windows to release the temporary shortcut", lambda: remove_shortcut(link))
     print("Quit removed panel, tray icon, owner and listener. Temporary shortcut removed.")
