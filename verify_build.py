@@ -36,6 +36,7 @@ def replay(monitor, folder, args):
         js = app.window.evaluate_js
         hook.toggle = True
         wait(lambda: app.panel.bounds and not controls.loading, "startup")
+        assert controls.local == folder / "local_settings.json"
         if app.live:
             wait(lambda: app.live.ready or app.live.error, "live sync", 180)
             assert app.live.ready, app.live.error
@@ -57,7 +58,7 @@ def replay(monitor, folder, args):
         saved = load_profile(profile)
         check_selection(saved, controls.selection)
         assert saved["focus"] == "defence"
-        assert saved["skill"] == (args.skill or "Ember Fusillade")
+        assert saved["skill"] == (args.skill or js("draft.values.skill"))
         assert saved["delivery"] and saved["defences"]
         print("PASS two questions -> schema-valid build_profile.json", saved["skill"], saved["focus"],
               saved["delivery"], saved["damage"], saved["defences"], saved["metric"])
@@ -66,6 +67,7 @@ def replay(monitor, folder, args):
             print("PASS selected Ice Nova CombinedDPS", controls.selection["stats"]["CombinedDPS"])
         if not app.live:
             assert saved["character"]["ascendancy"] == "Stormweaver"
+            assert saved["skill"] == "Ember Fusillade"
             assert saved["metric"] == "player" and "spell" in saved["delivery"]
             assert "fire" in saved["damage"] and saved["mana"]["mode"] == "regen"
             press("Edit build")
@@ -114,7 +116,7 @@ def replay(monitor, folder, args):
             print("PASS Client.txt level 34, mid combat area, no automatic comparison")
         if args.art:
             press("Settings")
-            js("document.querySelector('#options input').click()")
+            js("document.querySelector('#options input').checked = true")
             press("Save settings")
             wait(lambda: controls.settings.wiki, "art permission")
         if not app.live:
@@ -164,8 +166,7 @@ def replay(monitor, folder, args):
             wait(lambda: not controls.state and not controls.override, "session reset")
         assert recording.reads == 1 and len(app.turns) == 1
 
-    with patch("build_profile.profile_path", return_value=profile):
-        drive(app, monitor, journey)
+    drive(app, monitor, journey)
 
 
 def main():
@@ -176,7 +177,8 @@ def main():
     args = parser.parse_args()
     Path(".audit").mkdir(exist_ok=True)
     with verification_monitor() as monitor, tempfile.TemporaryDirectory() as temp:
-        replay(monitor, Path(temp), args)
+        with patch("build_profile.profile_path", return_value=Path(temp) / "build_profile.json"):
+            replay(monitor, Path(temp), args)
     print("PASS")
 
 
