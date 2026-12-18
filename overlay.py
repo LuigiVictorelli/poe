@@ -93,9 +93,6 @@ class Panel:
         self.activating_input = False
         hook.panel = native.Handle.ToInt64()
         self.hwnd = w.HWND(hook.panel)
-        style = user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
-        if not user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW):
-            raise OSError("Cannot set non-activating panel style")
 
     def guard_activation(self, listeners):
         # WinForms Show can activate the form even after SetWindowPos(SWP_NOACTIVATE).
@@ -150,6 +147,10 @@ class Panel:
         px, py = drag_origin or (x + dx, y + dy)
         bounds = (max(left, min(px, right - w)), max(top, min(py, bottom - h)), w, h)
         if bounds != self.bounds:
+            if self.bounds is None:
+                style = user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
+                if not user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW):
+                    raise OSError("Cannot set non-activating panel style")
             if user.SetWindowPos(self.hwnd, HWND_TOPMOST, *bounds, SWP_NOACTIVATE | SWP_SHOWWINDOW):
                 if self.bounds is None:
                     self.native.Show()
