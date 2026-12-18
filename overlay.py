@@ -241,6 +241,7 @@ class Overlay:
         self.window.events.before_show += attach
         self.window.events.closing += closing
         try:
+            self.workers.warm_compare()
             webview.start(replay, gui="edgechromium", icon=str(ASSETS / "icon.ico"))
         finally:
             self.close()
@@ -335,7 +336,7 @@ class Overlay:
                 self.status = "Save unavailable. Copy again."
             changed = True
         if self.waiting_item is not None and (not self.live or self.live.ready):
-            job = self.engine.submit(self.waiting_item.compare, self.build, self.workers.run)
+            job = self.engine.submit(self.waiting_item.compare, self.build, self.workers.compare)
             self.turns.append({"comparison": job})
             self.waiting_item = self.status = None
             changed = True

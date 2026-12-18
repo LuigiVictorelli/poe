@@ -5,9 +5,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zlib
 
 from compare import Engine, rank, read_build, read_item, verdict
+from workers import CompareWorker
 
 
 ROOT = Path(__file__).resolve().parent
@@ -40,6 +42,91 @@ def compare(item, build=BUILD, *, pipe=False):
     output = subprocess.run(cmd, cwd=ROOT, input=path.read_bytes(),
                             stdout=subprocess.PIPE, check=True)
     return json.loads(output.stdout)
+
+
+class WorkerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.worker = cls.enterClassContext(CompareWorker())
+
+    def cli(self, *args, input=None):
+        command = [sys.executable, ROOT / "compare.py", *args]
+        return self.worker.run(command, timeout=60, input=input, cwd=ROOT)
+
+    def test_piped_item_and_file_use_the_warmed_worker(self):
+        self.worker.warm()
+        child = self.worker.process
+        belt = ROOT / "fixtures/belt.txt"
+        result = self.cli(STORMWEAVER, "--json", input=belt.read_bytes())
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        data = json.loads(result.stdout)
+        self.assertEqual(data["skill"], "Ember Fusillade")
+        swap, = data["comparisons"]
+        self.assertEqual((swap["verdict"], swap["reason"]), ("upgrade", "+86 Effective Hit Pool (+14.1%)"))
+        text = self.cli(STORMWEAVER, "--tooltip", belt)
+        self.assertEqual((text.returncode, text.stderr), (0, b""))
+        self.assertIn(b"UPGRADE  |  +86 Effective Hit Pool (+14.1%)", text.stdout)
+        self.assertIn(b"PoB2 tooltip", text.stdout)
+        self.assertIs(self.worker.process, child)
+
+    def test_switches_groups_and_effects_then_restores_the_saved_selection(self):
+        tree = ET.fromstring(read_build(ROOT / "fixtures/rhoa.pob"))
+        tree.find("Build").set("mainSocketGroup", "3")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        build = Path(folder) / "wind dancer.xml"
+        ET.ElementTree(tree).write(build, encoding="utf-8")
+
+        def selection(*args):
+            result = self.cli(build, "--selection", *args)
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            return json.loads(result.stdout)
+
+        saved = selection()
+        main, = [s for s in saved["skills"] if s["main"]]
+        self.assertEqual((main["name"], main["group"]), ("Wind Dancer", 3))
+        gale = selection("--skill", "Gale Force")
+        self.assertAlmostEqual(gale["stats"]["CombinedDPS"], 791.57, places=2)
+        self.assertEqual(selection("--skill=Gale Force"), gale)
+        arrow = selection("--skill", "Lightning Arrow")
+        self.assertEqual([s["name"] for s in arrow["skills"] if s["main"]], ["Lightning Arrow"])
+        self.assertEqual(selection("--skill", "Gale Force"), gale)
+        self.assertEqual(selection(), saved)
+
+    def test_rejected_requests_do_not_consume_the_next_line(self):
+        for args, item, message in [
+            (["--selection", "--fingerprint", "changed"], None, b"Save changed"),
+            (["--json"], None, b"No item supplied"),
+            (["--json"], b"invalid", b"PoB"),
+            (["--unknown"], None, b"unrecognized arguments"),
+        ]:
+            with self.subTest(args=args, item=item):
+                result = self.cli(STORMWEAVER, *args, input=item)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"compare.py: error: ", result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+        result = self.cli(STORMWEAVER, "--selection")
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(json.loads(result.stdout)["level"], 34)
+
+    def test_timeout_during_write_and_unexpected_exit_are_recoverable(self):
+        command = [sys.executable, "-B", ROOT / "compare.py", STORMWEAVER, "--selection"]
+        with CompareWorker() as worker:
+            worker.warm()
+            first = worker.process
+            with self.assertRaises(subprocess.TimeoutExpired):
+                worker.run(command, timeout=.05, input=b"x" * 1_000_000)
+            self.assertIsNotNone(first.poll())
+            worker.warm()
+            worker.process.kill()
+            worker.process.wait(timeout=5)
+            result = worker.run(command, timeout=60)
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            self.assertEqual(json.loads(result.stdout)["ascendancy"], "Stormweaver")
+            last = worker.process
+        self.assertEqual(last.returncode, 0)
+        with self.assertRaises(OSError):
+            worker.run(command, timeout=1)
 
 
 class TooltipParity(unittest.TestCase):

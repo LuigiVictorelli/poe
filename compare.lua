@@ -390,7 +390,7 @@ local function selectSkill(groupIndex, effectId)
     error("PoB2 could not select that skill in the active weapon set.", 0)
 end
 
-local loadedXml = nil
+local loadedXml, defaultGroup, defaultSkills, activeGroup, activeEffect
 local function compare(xml, raw, groupIndex, effectId)
     __mainObject__.promptMsg = nil
     if xml ~= loadedXml then
@@ -406,20 +406,33 @@ local function compare(xml, raw, groupIndex, effectId)
         if not build.targetVersion or not (build.calcsTab and build.calcsTab.mainEnv) then
             error("Cannot load this build. Open and save it in Path of Building 2 first.", 0)
         end
+        defaultGroup, defaultSkills = build.mainSocketGroup, {}
+        for index, group in ipairs(build.skillsTab.socketGroupList) do
+            defaultSkills[index] = group.mainActiveSkill
+        end
+        activeGroup, activeEffect = nil, nil
     end
 
-    if groupIndex then
+    if groupIndex ~= activeGroup or effectId ~= activeEffect then
         loadedXml = nil
-        selectSkill(tonumber(groupIndex), effectId)
+        build.mainSocketGroup = defaultGroup
+        for index, group in ipairs(build.skillsTab.socketGroupList) do
+            group.mainActiveSkill = defaultSkills[index]
+        end
+        if groupIndex then
+            selectSkill(tonumber(groupIndex), effectId)
+        else
+            build.buildFlag = true
+            runCallback("OnFrame")
+        end
+        activeGroup, activeEffect = groupIndex, effectId
     end
     local mainSkill = build.calcsTab.mainEnv.player.mainSkill
     local effect = mainSkill and mainSkill.activeEffect
     if not (effect and effect.grantedEffect and effect.grantedEffect.name) then
         error("Select a main skill in PoB2 and save the build first.", 0)
     end
-    if not groupIndex then
-        loadedXml = xml
-    end
+    loadedXml = xml
     local selected = selection(build.calcsTab.mainEnv)
     if raw == "" then
         return json.encode(selected)
