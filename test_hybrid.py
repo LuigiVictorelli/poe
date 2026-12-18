@@ -3,9 +3,10 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import xml.etree.ElementTree as ET
 
 from build_profile import validate
-from build_session import Copy, revision
+from build_session import Copy, activate, revision, selection_for
 from chat import run_hidden
 from test_build_profile import PROFILES
 
@@ -34,6 +35,40 @@ class HybridComparison(unittest.TestCase):
     def test_contract_examples_validate(self):
         for profile in (STORM, DEADEYE, INFERNALIST, BLOOD_MAGE):
             self.assertEqual(validate(profile), profile)
+
+    def test_alternate_skill_drives_activation_and_swap_until_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder) / "storm.xml"
+            original = SAVE.read_bytes()
+            build.write_bytes(original)
+            draft = STORM | {"skill": "Ice Nova", "damage": ["cold"]}
+            with patch("build_profile.profile_path", return_value=build.with_suffix(".json")):
+                profile, selection = activate(build, draft, run_hidden)
+            main, = [s for s in selection["skills"] if s["main"]]
+            self.assertEqual(main["name"], "Ice Nova")
+            self.assertEqual(main["delivery"], ["spell"])
+            self.assertEqual(main["damage"], ["cold", "lightning"])
+            self.assertAlmostEqual(selection["stats"]["CombinedDPS"], 417.08, places=2)
+
+            staff = "Item Class: Staves\nRarity: Normal\nVoltaic Staff\n--------"
+            result = Copy(staff, profile, {}, None, False, revision(build)).compare(build, run_hidden)
+            self.assertEqual(result["skill"], "Ice Nova")
+            swap, = result["comparisons"]
+            self.assertEqual(swap["before"], selection["stats"])
+            self.assertNotEqual(swap["before"]["CombinedDPS"], swap["after"]["CombinedDPS"])
+            damage = next(f for f in swap["judgement"]["facts"] if f["id"] == "damage")
+            for side in ("before", "after"):
+                self.assertEqual(damage[side], swap[side]["CombinedDPS"])
+            self.assertEqual(build.read_bytes(), original)
+
+            tree = ET.parse(build)
+            tree.find(".//Gem[@nameSpec='Ice Nova']").set("enabled", "false")
+            tree.write(build, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                selection_for(build, run_hidden, skill="Ice Nova")
+            swap, = self.compare(build, profile)
+            self.assertEqual(swap["judgement"]["reason_id"], "selection")
+            self.assertEqual(swap["verdict"], "upgrade")
 
     def test_saved_and_reduced_regen_with_no_model(self):
         swap, = self.compare(SAVE, STORM)

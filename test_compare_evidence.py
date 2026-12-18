@@ -94,6 +94,32 @@ class ComparisonEvidence(unittest.TestCase):
         self.assertEqual(selected["penalty"], -20)
         self.assertNotIn("Arctic Armour", {s["name"] for s in selected["skills"]})
 
+    def test_utility_does_not_inherit_the_saved_skill_damage(self):
+        selected = self.engine.run(STORM, "", skill="freezing mark")
+        main, = [s for s in selected["skills"] if s["main"]]
+        self.assertEqual((main["name"], main["delivery"], main["damage"]), ("Freezing Mark", ["support"], []))
+        self.assertEqual(selected["stats"]["CombinedDPS"], 0)
+        self.assertEqual(selected["stats"]["TotalDPS"], 0)
+        self.assertAlmostEqual(self.engine.run(STORM, "")["stats"]["CombinedDPS"], 655.64, places=2)
+
+    def test_alternate_effect_in_a_group_and_ambiguous_gem_alias(self):
+        xml = read_build(FIXTURES / "rhoa.pob")
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.engine.run(xml, "", skill="Wind Dancer")
+        data = self.engine.run(xml, RING, skill="Gale Force")
+        self.assertEqual(data["skill"], "Gale Force")
+        main, = [s for s in data["selection"]["skills"] if s["main"]]
+        self.assertIn("trigger", main["delivery"])
+        self.assertNotIn("MinionCombinedDPS", data["selection"]["stats"])
+        for swap in data["comparisons"]:
+            self.assertAlmostEqual(swap["before"]["CombinedDPS"], 791.57, places=2)
+            self.assertEqual([s["name"] for s in swap["after_skills"] if s["main"]], ["Gale Force"])
+
+    def test_alternate_skill_cannot_change_weapon_set(self):
+        xml = read_build(FIXTURES / "lich.pob")
+        with self.assertRaises(ValueError):
+            self.engine.run(xml, "", skill="Unleash")
+
     def test_weapon_sets_keep_their_slot_ids_separate_from_the_display_label(self):
         for number, suffix in [(2, "Swap"), (3, "Set 3")]:
             with self.subTest(number=number):
@@ -184,6 +210,8 @@ class ComparisonEvidence(unittest.TestCase):
         self.assertIn("Wind Dancer", gale["aliases"])
         main, = [s for s in data["selection"]["skills"] if s["main"]]
         self.assertEqual((main["minion"], main["minion_effect"]), ("Rhoa Companion", "MinionMelee"))
+        self.assertEqual(main["delivery"], ["companion"])
+        self.assertIn("physical", main["damage"])
         for swap in data["comparisons"]:
             self.assertAlmostEqual(swap["after"]["MinionCombinedDPS"], 179.07, places=2)
             self.assertEqual(swap["after_skills"], data["selection"]["skills"])
@@ -198,6 +226,8 @@ class ComparisonEvidence(unittest.TestCase):
         selected = self.engine.run(read_build(FIXTURES / "pathfinder.pob"), "")
         main, = [s for s in selected["skills"] if s["main"]]
         self.assertEqual((main["name"], main["count"]), ("Gas Arrow", 5))
+        self.assertEqual(main["delivery"], ["attack", "ailment"])
+        self.assertEqual(main["damage"], ["chaos"])
         self.assertAlmostEqual(selected["stats"]["FullDPS"], 323757.65, places=2)
 
     def test_advanced_craft_counts_hybrid_once_and_respects_tiers_and_conflicts(self):
