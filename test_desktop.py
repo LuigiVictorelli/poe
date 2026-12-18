@@ -42,7 +42,7 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(Path(icon.removesuffix(",0")), overlay.ASSETS / "icon.ico")
 
     @patch("overlay.user")
-    @patch("sys.stderr", None)
+    @patch("sys.__stderr__", None)
     @patch("sys.argv", ["overlay.py", "missing.xml"])
     def test_missing_save_without_console_shows_a_dialog(self, user):
         with self.assertRaises(SystemExit):

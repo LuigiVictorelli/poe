@@ -481,7 +481,7 @@ def main():
                       live=args.live, client_log=args.client_log)
         app.run(listen=True)
     except (OSError, ValueError, ET.ParseError, webview.WebViewException) as error:
-        if sys.stderr is None:
+        if sys.__stderr__ is None or sys.stderr is None:
             user.MessageBoxW(None, str(error), "Gear Check", 0x10)
             raise SystemExit(2) from error
         parser.error(str(error))

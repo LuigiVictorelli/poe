@@ -135,6 +135,7 @@ def tray_quit(pid, tip, monitor):
         monitor.check("Tray Quit menu", menu)
         print("Menu PID", pid, quit_item.CurrentName)
         invoke(quit_item)
+        wait("Quit menu to close", lambda: not gui.IsWindowVisible(menu))
     finally:
         if opened:
             for _ in range(2):

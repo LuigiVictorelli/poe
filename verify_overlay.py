@@ -82,19 +82,23 @@ def click(app, title):
     app.window.evaluate_js(script + ".click()")
 
 
-def mouse(app, kind, x, y):
+def send_input(app, method, **params):
     from System import Action
-    payload = json.dumps(dict(type=kind, x=x, y=y, button="left", clickCount=1,
-                              buttons=0 if kind == "mouseReleased" else 1))
     native = app.window.native
     call = None
 
     def dispatch():
         nonlocal call
-        call = native.webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", payload)
+        call = native.webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Input." + method, json.dumps(params))
 
     native.Invoke(Action(dispatch))
-    call.Wait(3000)
+    if not call.Wait(3000):
+        raise RuntimeError("WebView2 input timed out")
+
+
+def mouse(app, kind, x, y):
+    send_input(app, "dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1,
+               buttons=0 if kind == "mouseReleased" else 1)
     time.sleep(.12)
 
 

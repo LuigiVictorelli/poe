@@ -104,7 +104,7 @@ def replay(proof, monitor, restart=False):
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
     from overlay import Overlay
     from verify_overlay import Recording, check_table, screenshot, wait_for
-    from verify_overlay import drive, drag, mouse
+    from verify_overlay import drive, drag, mouse, send_input, wait
     from verify_screen import panel_bounds
 
     class Game(Recording, Windows):
@@ -213,13 +213,25 @@ def replay(proof, monitor, restart=False):
                 print("PASS recorded bounds, external foreground preserved")
                 return False
             x, y = app.window.evaluate_js("const r = document.getElementById('question').getBoundingClientRect(); [r.x+15,r.y+10]")
-            mouse(app, "mousePressed", x, y)
-            mouse(app, "mouseReleased", x, y)
-            gui.PumpWaitingMessages()
-            print("Question click foreground", gui.GetForegroundWindow())
-            monitor.check("Question click", panel, bounds)
-            require(gui.GetForegroundWindow() == panel, "Question field did not take focus")
-            gui.SetForegroundWindow(game)
+            from System import Action
+            import win32process
+            # DevTools clicks don't grant foreground rights. Share input only between our two test windows.
+            owner = win32process.GetWindowThreadProcessId(panel)[0]
+            target = win32process.GetWindowThreadProcessId(game)[0]
+            win32process.AttachThreadInput(owner, target, True)
+            try:
+                mouse(app, "mousePressed", x, y)
+                mouse(app, "mouseReleased", x, y)
+                wait(lambda: gui.GetForegroundWindow() == panel, "Question field focus", 3)
+                print("Question click foreground", gui.GetForegroundWindow())
+                monitor.check("Question click", panel, bounds)
+                require(app.window.evaluate_js("document.activeElement.id === 'question'"), "Wrong input")
+                send_input(app, "insertText", text="Which belt?")
+                require(app.window.evaluate_js("document.querySelector('#question').value === 'Which belt?'"),
+                        "Question field did not accept text")
+                app.window.native.Invoke(Action(lambda: gui.SetForegroundWindow(game)))
+            finally:
+                win32process.AttachThreadInput(owner, target, False)
             print("PASS generated game retained focus until question click")
             return True
 
@@ -256,9 +268,9 @@ def drive(proof, log):
             print("verified-unreachable: no Explorer taskbar for shortcut, relaunch and tray Quit")
             return 2
 
-        from desktop import check_desktop
         subprocess.run(doctor, stdout=log, stderr=log, check=True)
-        check_desktop(BUILD, monitor)
+        # Explorer automation needs a fresh COM apartment after WebView2 exits.
+        subprocess.run([sys.executable, "-uB", __file__, "--desktop"], stdout=log, stderr=log, check=True)
     if not generated:
         print("PARTIAL: generated game activation and question focus unavailable")
         return 2
@@ -267,6 +279,13 @@ def drive(proof, log):
 
 
 def main():
+    if sys.argv[1:2] == ["--desktop"]:
+        from desktop import check_desktop
+        from verify_screen import verification_monitor
+        with verification_monitor() as monitor:
+            check_desktop(BUILD, monitor)
+        return 0
+
     if sys.argv[1:2] == ["--restart"]:
         from verify_screen import verification_monitor
         with verification_monitor() as monitor:
