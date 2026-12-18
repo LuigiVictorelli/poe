@@ -219,6 +219,22 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual(result.testsRun, 1)
         self.assertEqual(self.out.getvalue(), "")
 
+    def test_custom_result_that_consumes_failures_does_not_crash(self):
+        class ConsumingResult(unittest.TestResult):
+            def __init__(self):
+                super().__init__()
+                self.seen = []
+
+            def addFailure(self, test, err):
+                self.seen.append((test.id(), str(err[1])))
+
+        case = unittest.FunctionTestCase(lambda: None)
+        result = ConsumingResult()
+        record = dict(name=case.id(), events=[("failure", "boom", None)], stdout="", stderr="", elapsed=0.01)
+        parallel_unittest._replay(result, case, record)
+        self.assertEqual(result.seen, [(case.id(), "boom")])
+        self.assertEqual(result.failures, [])
+
 
 def load_tests(loader, standard_tests, pattern):
     return parallel_unittest.wrap_module(__name__, standard_tests)

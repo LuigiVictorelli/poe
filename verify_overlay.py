@@ -85,13 +85,31 @@ def wait(predicate, label, timeout=65):
     raise RuntimeError("Timed out waiting for " + label)
 
 
-def wait_panel(panel, bounds, label):
+def wait_tick(app, label):
+    tick = Event()
+
+    def synced(sender, event):
+        tick.set()
+
+    app.timer.Tick += synced
+    try:
+        if not tick.wait(3):
+            raise RuntimeError(f"No UI tick after {label}")
+    finally:
+        app.timer.Tick -= synced
+
+
+def wait_panel(app, bounds, label):
+    panel = app.hook.panel
+
     def positioned():
         return (bool(user.IsWindowVisible(w.HWND(panel))) == bool(bounds)
                 and (bounds is None or window_rect(panel) == bounds))
 
     wait(positioned, f"{label} at {bounds}", 3)
-    time.sleep(.035)  # Check stability across the next 30 ms panel sync.
+    wait_tick(app, label)
+    if not positioned():
+        raise RuntimeError(f"{label} moved from {bounds} on next sync")
 
 
 def wait_promise(app, expression):
@@ -127,17 +145,7 @@ def mouse(app, kind, x, y):
                buttons=0 if kind == "mouseReleased" else 1)
     wait_promise(app, "queue")
     wait(app.events.empty, kind, 3)
-    tick = Event()
-
-    def synced(sender, event):
-        tick.set()
-
-    app.timer.Tick += synced
-    try:
-        if not tick.wait(3):
-            raise RuntimeError(f"No UI tick after {kind}")
-    finally:
-        app.timer.Tick -= synced
+    wait_tick(app, kind)
 
 
 def drag(app, dx, dy, *, x=190, y=28, held=None):
@@ -179,7 +187,7 @@ def screenshot(app, path):
             assert style & 8, "Panel is not topmost"
             assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
             image = grab_panel(rect)
-            # The rounded window border alone can contain hundreds of desktop colors.
+            # Rounded corners can expose desktop pixels in a blank capture.
             painted = (image.size == app.panel.bounds[2:]
                        and ImageOps.crop(image, border=8).getcolors(150) is None)
             if painted or time.monotonic() >= until:
@@ -237,7 +245,7 @@ def replay(args, monitor):
 
         def check(bounds):
             label = "Visible panel" if bounds else "Hidden panel"
-            wait_panel(hook.panel, bounds, label)
+            wait_panel(overlay, bounds, label)
             hwnd = overlay.panel.hwnd
             if user.GetForegroundWindow() == hwnd.value:
                 raise RuntimeError("Gear Check took focus")

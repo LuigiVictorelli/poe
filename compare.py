@@ -147,6 +147,7 @@ class Engine:
     def __init__(self):
         self._state = None
         self._skill_xml = None
+        self._saved_selection_data = None
 
     def __enter__(self):
         if self._state is not None:
@@ -168,7 +169,14 @@ class Engine:
         if self._state is not None:
             self._state = None
             self._skill_xml = None
+            self._saved_selection_data = None
             self._resources.close()
+
+    def _saved_selection(self, xml):
+        if self._skill_xml != xml:
+            self._saved_selection_data = self._run(xml, "")
+            self._skill_xml = xml
+        return self._saved_selection_data
 
     def _run(self, *args):
         if self._state is None:
@@ -185,12 +193,8 @@ class Engine:
         xml = xml.replace("\r\n", "\n").strip()
         if skill is None:
             return self._run(xml, item)
-        # Resolving the name against the saved build must not reset an active override.
-        if self._skill_xml != xml:
-            self._saved = self._run(xml, "")
-            self._skill_xml = xml
         try:
-            target = _requested_skill(self._saved, skill)
+            target = _requested_skill(self._saved_selection(xml), skill)
         except ValueError:
             if not item:
                 raise
@@ -388,14 +392,17 @@ def run_cli(argv, stdin_bytes=None, *, engine=None) -> tuple[int, bytes, bytes]:
     return code, out.buffer.getvalue(), err.buffer.getvalue()
 
 
+def try_preload(engine, path):
+    try:
+        engine.run(read_build(path), "")
+    except (OSError, ValueError, RuntimeError, ET.ParseError):
+        pass
+
+
 def worker(preload=None):
     with Engine() as engine:
         if preload is not None:
-            try:
-                engine.run(read_build(preload), "")
-            except (OSError, ValueError, RuntimeError, ET.ParseError):
-                # Requests re-read the save and report any errors through the CLI.
-                pass
+            try_preload(engine, preload)
         for line in sys.stdin.buffer:
             request = json.loads(line)
             stdin = base64.b64decode(request.get("stdin") or "")

@@ -11,7 +11,7 @@ import zlib
 
 import parallel_unittest
 from compare import _check_lua, rank, read_build, read_item, verdict
-from suite_runtime import shared_engine as engine, shared_worker
+from suite_runtime import fresh_engine, shared_engine as engine, shared_worker
 from workers import CompareWorker
 
 
@@ -128,8 +128,7 @@ class TooltipParity(unittest.TestCase):
 
     def test_corrupt_first_build_recovers(self):
         belt = read_item(ROOT / "fixtures/belt.txt")
-        engine.cache_clear()
-        fresh = engine()
+        fresh = fresh_engine()
         with self.assertRaises(RuntimeError):
             fresh.run("<PathOfBuilding2><Build", belt)
         lua, state = fresh._lua, fresh._state

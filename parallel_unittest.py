@@ -1,5 +1,3 @@
-"""Run the expensive unittest modules in parallel, replaying in discovery order."""
-
 import atexit
 from contextlib import ExitStack
 import json
@@ -12,10 +10,14 @@ import unittest
 import weakref
 
 
-# Each row runs in a separate process. Within a row, keep cases that use
-# the same XML together because a Lua state retains only its last build.
+_FALLBACK = "*"
+_VISIBLE_DESKTOP_WORKLOAD = ({"test_desktop"},)
+_HIDDEN_TRAY_AND_TIMEOUT_WORKLOAD = (
+    {"test_tray_quit_exits_mainloop_cleanly"},
+    {"test_timeout_during_write_and_unexpected_exit_are_recoverable"},
+)
 _WORKLOADS = (
-    ({"test_desktop"},),  # Visible journeys share the desktop.
+    _VISIBLE_DESKTOP_WORKLOAD,
     ({"test_engine"},),
     (
         {"test_reinstall_with_spaces_and_accents", "test_missing_save_without_console_shows_a_dialog"},
@@ -23,7 +25,7 @@ _WORKLOADS = (
         {"test_parallel_unittest", "test_progression"},
     ),
     (
-        {"test_bows"},  # Overlap the piped CLI with loading Deadeye.
+        {"test_bows"},
         {"test_incompatible_weapon", "test_body_armour", "test_ring_occupancy_and_indirect_offhand_loss",
          "test_active_weapon_lock_beats_bow_damage", "test_both_deadeye_ring_caps"},
         {"test_ring_slots_with_build_code"},
@@ -39,16 +41,13 @@ _WORKLOADS = (
          "test_minion_metric_and_uncertain_rotation_or_quality"},
     ),
     (
-        {"*"},  # Saved Stormweaver, then variants.
+        {_FALLBACK},
         {"test_level_attributes_and_existing_deficits_are_distinct", "test_conflicting_live_level_and_new_dexterity_deficit"},
         {"test_alternate_skill_drives_activation_and_swap_until_removed"},
         {"test_saved_and_reduced_regen_with_no_model"},
         {"test_selected_skill_granted_by_outgoing_staff", "test_item_grant_removed_even_if_pob_retains_the_saved_group"},
     ),
-    (
-        {"test_tray_quit_exits_mainloop_cleanly"},  # Hidden window with its own mutex.
-        {"test_timeout_during_write_and_unexpected_exit_are_recoverable"},
-    ),
+    _HIDDEN_TRAY_AND_TIMEOUT_WORKLOAD,
     (
         {"test_corrupt_first_build_recovers"},
         {"test_stormweaver_belt"},
@@ -64,7 +63,13 @@ _ORDER = {key: (bucket, rank) for bucket, workload in enumerate(_WORKLOADS)
 def _order(name):
     case, _, method = name.rpartition(".")
     module, _, _ = case.partition(".")
-    return _ORDER.get(method) or _ORDER.get(case) or _ORDER.get(module) or _ORDER["*"]
+    return _ORDER.get(method) or _ORDER.get(case) or _ORDER.get(module) or _ORDER[_FALLBACK]
+
+
+def _fold_workloads(groups, slots):
+    for index, group in enumerate(groups[slots:]):
+        groups[index % slots].extend(group)
+    return groups[:slots]
 
 
 def _buckets(names):
@@ -72,16 +77,10 @@ def _buckets(names):
     for (bucket, _), name in sorted((_order(name), name) for name in names):
         groups[bucket].append(name)
     groups = [group for group in groups if group]
-    # Fold whole workloads onto smaller machines without splitting warm builds.
-    slots = os.cpu_count() or 1
-    for index, group in enumerate(groups[slots:]):
-        groups[index % slots].extend(group)
-    return groups[:slots]
+    return _fold_workloads(groups, os.cpu_count() or 1)
 
 
 class _Recorder(unittest.TestResult):
-    """Record unittest callbacks. The log files also capture output from child processes."""
-
     def __init__(self, stdout, stderr):
         super().__init__()
         self.stdout, self.stderr = stdout, stderr
@@ -252,10 +251,12 @@ def _replay(result, test, record):
             elif kind == "unexpectedSuccess":
                 result.addUnexpectedSuccess(test)
             else:
-                # Tracebacks can't cross a process boundary. Preserve the worker's
-                # exact unittest formatting while letting the runner report status.
+                # unittest expects an exc_info tuple, but the worker sends formatted text.
                 exc = test.failureException if kind == "failure" else RuntimeError
                 err = exc, exc(detail), None
+                attr = {"failure": "failures", "error": "errors", "expectedFailure": "expectedFailures"}[kind]
+                entries = getattr(result, attr, None)
+                before = len(entries) if isinstance(entries, list) else None
                 if sub:
                     result.addSubTest(test, target, err)
                 elif kind == "expectedFailure":
@@ -264,9 +265,8 @@ def _replay(result, test, record):
                     result.addFailure(test, err)
                 else:
                     result.addError(test, err)
-                entries = {"failure": result.failures, "error": result.errors,
-                           "expectedFailure": result.expectedFailures}[kind]
-                entries[-1] = (target, detail)
+                if before is not None and len(entries) == before + 1 and entries[-1][0] is target:
+                    entries[-1] = (target, detail)
             if result.shouldStop:
                 break
         if record.get("elapsed") is not None and hasattr(result, "addDuration"):

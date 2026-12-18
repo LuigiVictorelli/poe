@@ -177,7 +177,7 @@ def replay(proof, monitor, mode=None):
             hook.callback(0, 0x101, c.addressof(event))
 
     def check(action, visible):
-        wait_panel(panel, bounds if visible else None, action)
+        wait_panel(app, bounds if visible else None, action)
         foreground = gui.GetForegroundWindow()
         print(action, "panel", panel, "visible", gui.IsWindowVisible(panel), "foreground", foreground)
         require(gui.IsWindow(panel) and bool(gui.IsWindowVisible(panel)) == visible, action)

@@ -59,7 +59,7 @@ class CompareWorker:
         env = options.pop("env", None)
         env = inherited if env is None else {**env, "PYTHONUTF8": "1"}
         options["cwd"] = os.path.abspath(options.get("cwd") or ".")
-        # WebView2 updates the parent's PATH after warmup.
+        # pywebview appends WebView2 DLL directories to PATH after worker startup.
         settings = options, None if env == inherited else env
         if self.process is not None:
             if self.process.poll() is None and self.settings == settings:

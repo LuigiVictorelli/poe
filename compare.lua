@@ -3,13 +3,9 @@ package.cpath = "../runtime/?.dll"
 arg = {}
 print = function() end
 io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0) end
--- Cold builds spend more time compiling traces than executing them.
 if jit then jit.off() end
 collectgarbage("stop")
 dofile("_SimpleGraphic.def.lua")
-function GetVirtualScreenSize()
-    return 1920, 1080
-end
 
 __callbackTable__ = {}
 function runCallback(name, ...)
@@ -117,13 +113,6 @@ setmetatable(mainObj.uniqueDB.list, {
 })
 
 build = mainObj.modes["BUILD"]
-function newBuild()
-    if GlobalCache and GlobalCache.cachedData then
-        wipeGlobalCache()
-    end
-    mainObj:SetMode("BUILD", false, "Help, I'm stuck in Path of Building!")
-    runCallback("OnFrame")
-end
 
 function loadBuildFromXML(xmlText, name)
     mainObj:SetMode("BUILD", false, name or "", xmlText)

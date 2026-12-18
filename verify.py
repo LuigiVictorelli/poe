@@ -43,6 +43,7 @@ def doctor(build):
     if character is None or (character.get("level"), character.get("ascendClassName")) != ("34", "Stormweaver"):
         raise SystemExit("Expected a level 34 Stormweaver XML build.")
     print(f"PoB2 {PIN} | {engine} | level 34 Stormweaver | {build.as_posix()}")
+    return engine
 
 
 class SwapCase:
@@ -60,8 +61,8 @@ class SwapCase:
         return ["compare.py", self.build.as_posix(), self.item_path.as_posix(), flag]
 
 
-def stock_swaps(cases):
-    engine = engine_path()
+def stock_swaps(cases, engine=None):
+    engine = engine or engine_path()
     with chdir(engine / "src"), ExitStack() as stack:
         lua, state = _load_script(stack, engine / "runtime", ROOT / "stock_tooltip.lua")
         _check_lua(lua, state, lua.lua_pcall(state, 0, 1, 0))
@@ -73,10 +74,19 @@ def stock_swaps(cases):
         return results
 
 
-def worker_swaps(cases, worker_cls, cwd):
+def stock_swaps_subprocess(cases, engine):
+    payload = json.dumps(dict(engine=str(engine), cases=[[str(case.build), str(case.item_path)] for case in cases])).encode("utf-8")
+    output = subprocess.check_output(
+        [sys.executable, "-B", str(Path(__file__).resolve()), "--stock"],
+        input=payload,
+    )
+    return json.loads(output)
+
+
+def worker_swaps(cases, worker_cls):
     def cli(case, flag):
         command = [sys.executable, *case.command(flag)]
-        result = worker.run(command, cwd=cwd, timeout=60)
+        result = worker.run(command, timeout=60)
         if result.returncode:
             message = result.stderr.decode("utf-8", "replace").strip()
             raise SystemExit(message or f"compare.py exited with code {result.returncode}")
@@ -164,7 +174,7 @@ def check_unusable(swap, requirements):
             raise SystemExit(f"Missing requirement in verdict: {requirement}")
 
 
-def verify(build):
+def verify(build, engine=None):
     xml = build.read_bytes()
     mod = b"66% increased Mana Regeneration Rate"
     if xml.count(mod) != 1:
@@ -190,12 +200,10 @@ def verify(build):
 
         from workers import CompareWorker
 
-        cwd = Path.cwd()
-        # Stock PoB2 changes the process working directory. Both CLI processes need an explicit cwd.
         with ThreadPoolExecutor(max_workers=3) as pool:
-            stock = pool.submit(stock_swaps, cases)
-            worker = pool.submit(worker_swaps, cases, CompareWorker, cwd)
-            cold = pool.submit(subprocess.check_output, [sys.executable, *saved_belt.command("--json")], cwd=cwd)
+            stock = pool.submit(stock_swaps_subprocess, cases, engine or engine_path())
+            worker = pool.submit(worker_swaps, cases, CompareWorker)
+            cold = pool.submit(subprocess.check_output, [sys.executable, *saved_belt.command("--json")])
 
         swaps = []
         for case, expected, (output, data) in zip(cases, stock.result(), worker.result(), strict=True):
@@ -217,7 +225,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", nargs="?", type=Path, default=Path("fixtures/stormweaver.xml"))
     parser.add_argument("--doctor", action="store_true", help="check prerequisites only")
+    parser.add_argument("--stock", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    doctor(args.build)
+    if args.stock:
+        request = json.loads(sys.stdin.buffer.read())
+        cases = [SwapCase("", Path(build), Path(item), "", "") for build, item in request["cases"]]
+        sys.stdout.buffer.write(json.dumps(stock_swaps(cases, Path(request["engine"]))).encode("utf-8"))
+        sys.exit(0)
+    engine = doctor(args.build)
     if not args.doctor:
-        verify(args.build)
+        verify(args.build, engine)

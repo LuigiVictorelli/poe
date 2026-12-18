@@ -106,7 +106,7 @@ def positions():
         moved = left + dx, top + dy, right + dx, bottom + dy
 
         def check(label, expected):
-            wait_panel(hook.panel, expected, label)
+            wait_panel(app, expected, label)
             assert bool(overlay.user.IsWindowVisible(app.panel.hwnd)) == bool(expected)
             monitor.check(label, hook.panel, expected)
 
