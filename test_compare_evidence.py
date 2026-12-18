@@ -1,9 +1,11 @@
 import unittest
 import xml.etree.ElementTree as ET
 
+import parallel_unittest
 from build_profile import check_selection, validate
-from compare import Engine, ROOT, read_build, read_item
+from compare import ROOT, read_build, read_item
 from judge import judge
+from suite_runtime import shared_engine
 from test_build_profile import FIRST
 
 
@@ -46,7 +48,7 @@ def change_spec(class_id, ascendancy_id, internal, nodes):
 class ComparisonEvidence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.engine = cls.enterClassContext(Engine())
+        cls.engine = shared_engine()
 
     def test_selection_reuses_the_saved_build_without_applying_the_swap(self):
         selected = self.engine.run(STORM, "")
@@ -217,10 +219,15 @@ class ComparisonEvidence(unittest.TestCase):
             self.assertEqual(swap["after_skills"], data["selection"]["skills"])
 
     def test_closed_advanced_items(self):
-        for build, item, suffixes in [("lich.pob", "focus.txt", 3), ("pathfinder.pob", "upgrade.txt", 4)]:
-            data = self.engine.run(read_build(FIXTURES / build), read_item(FIXTURES / item))
-            self.assertEqual(data["item_info"]["affixes"], dict(
-                prefix=3, prefix_limit=3, suffix=suffixes, suffix_limit=suffixes, targets={}))
+        self.check_closed_item("lich.pob", "focus.txt", 3)
+
+    def test_closed_pathfinder_bow(self):
+        self.check_closed_item("pathfinder.pob", "upgrade.txt", 4)
+
+    def check_closed_item(self, build, item, suffixes):
+        data = self.engine.run(read_build(FIXTURES / build), read_item(FIXTURES / item))
+        self.assertEqual(data["item_info"]["affixes"], dict(
+            prefix=3, prefix_limit=3, suffix=suffixes, suffix_limit=suffixes, targets={}))
 
     def test_full_dps_keeps_configured_count(self):
         selected = self.engine.run(read_build(FIXTURES / "pathfinder.pob"), "")
@@ -276,3 +283,7 @@ class ComparisonEvidence(unittest.TestCase):
         swap, = self.engine.run(STORM, item)["comparisons"]
         self.assertIs(swap["before"]["ChaosImmune"], False)
         self.assertIs(swap["after"]["ChaosImmune"], True)
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

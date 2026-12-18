@@ -1,9 +1,7 @@
-package.path = "../runtime/lua/?.lua;../runtime/lua/?/init.lua;./?.lua"
-package.cpath = "../runtime/?.dll"
-arg = {}
-print = function() end
-io.read = function() error("PoB2 requested input", 0) end
-dofile("HeadlessWrapper.lua")
+runCallback("OnFrame")
+collectgarbage("restart")
+assert(not __mainObject__.promptMsg, __mainObject__.promptMsg)
+build = __mainObject__.main.modes["BUILD"]
 local json = require("dkjson")
 local body = ...
 local character = json.decode(body)
@@ -14,7 +12,6 @@ passives.specialisations = passives.specialisations or {}
 passives.skill_overrides = passives.skill_overrides or {}
 passives.quest_stats = passives.quest_stats or {}
 
-newBuild()
 build.importTab:ImportPassiveTreeAndJewels(character)
 build.calcsTab:BuildOutput()
 build.importTab:ImportItemsAndSkills(character)

@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import xml.etree.ElementTree as ET
 
-from compare import run_pob
+from compare import ROOT, run_pob
 
 
 def write_atomic(path, data):
@@ -23,7 +23,7 @@ def import_character(character, path):
             and isinstance(character.get("passives"), dict) and isinstance(character["passives"].get("hashes"), list)
             and type(character.get("level")) is int and 1 <= character["level"] <= 100 and character.get("class")):
         raise ValueError("Incomplete PoE2 character.")
-    xml = run_pob(json.dumps(character), "", script=Path(__file__).with_suffix(".lua"))
+    xml = run_pob(json.dumps(character), "", script=ROOT / "live_build.lua", bootstrap=ROOT / "compare.lua")
     build = ET.fromstring(xml).find("Build")
     if build is None or build.get("level") != str(character["level"]):
         raise ValueError("Incomplete PoB2 build.")

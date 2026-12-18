@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import parallel_unittest
 import pob
 
 
@@ -31,24 +33,26 @@ class SharedEngine(unittest.TestCase):
         before = [path.read_bytes() for path in files]
 
         def check_cli(checkout):
-            python = [sys.executable, "-B"]
+            def run(args):
+                return subprocess.check_output([sys.executable, "-B", *args], cwd=checkout, text=True)
+
             build = "fixtures/stormweaver.xml"
-            doctor = subprocess.check_output(python + ["verify.py", "--doctor", build],
-                                             cwd=checkout, text=True)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                doctor, result = pool.map(run, [
+                    ["verify.py", "--doctor", build],
+                    ["compare.py", build, "fixtures/belt.txt"],
+                ])
             self.assertIn(str(engine), doctor)
-            result = subprocess.check_output(python + ["compare.py", build, "fixtures/belt.txt"],
-                                             cwd=checkout, text=True)
             self.assertIn("UPGRADE | +86 Effective Hit Pool", " ".join(result.split()))
             self.assertFalse(os.path.lexists(checkout / ".pob"))
 
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder) / "repo"
             worktree = Path(folder) / "worktree"
-            repo.mkdir()
-            for pattern in ("*.py", "*.lua", ".gitignore"):
-                for source in ROOT.glob(pattern):
-                    shutil.copyfile(source, repo / source.name)
-            shutil.copytree(ROOT / "fixtures", repo / "fixtures")
+            (repo / "fixtures").mkdir(parents=True)
+            for name in ("pob.py", "compare.py", "compare.lua", "verify.py", ".gitignore",
+                         "fixtures/stormweaver.xml", "fixtures/belt.txt"):
+                shutil.copyfile(ROOT / name, repo / name)
 
             def git(*args):
                 subprocess.run(["git", *args], cwd=repo, check=True, stdout=subprocess.DEVNULL)
@@ -63,3 +67,7 @@ class SharedEngine(unittest.TestCase):
             self.assertFalse(worktree.exists())
             self.assertEqual(before, [path.read_bytes() for path in files])
             check_cli(repo)
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

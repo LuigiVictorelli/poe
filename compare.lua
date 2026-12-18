@@ -3,7 +3,188 @@ package.cpath = "../runtime/?.dll"
 arg = {}
 print = function() end
 io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0) end
-dofile("HeadlessWrapper.lua")
+if jit then jit.off() end
+collectgarbage("stop")
+dofile("_SimpleGraphic.def.lua")
+
+__callbackTable__ = {}
+function runCallback(name, ...)
+    if __callbackTable__[name] then
+        return __callbackTable__[name](...)
+    elseif __mainObject__ and __mainObject__[name] then
+        return __mainObject__[name](__mainObject__, ...)
+    end
+end
+
+local originalRequire = require
+function require(name)
+    if name ~= "lcurl.safe" then
+        return originalRequire(name)
+    end
+end
+
+dofile("Launch.lua")
+__mainObject__.continuousIntegrationMode = os.getenv("CI")
+
+local loadModule = LoadModule
+local deferredUniqueModules = {}
+local lazyRuneModsMT = {
+    __index = function(rune, key)
+        if key ~= "mods" then
+            return nil
+        end
+        local mods = {}
+        for _, modLine in ipairs(rune.modLines or {}) do
+            if not modLine.bonded then
+                local modList = modLib.parseMod(modLine.line)
+                for _, mod in ipairs(modList or {}) do
+                    table.insert(mods, modLib.setSource(mod, "Rune:" .. rune.name))
+                end
+            end
+        end
+        rawset(rune, "mods", mods)
+        return mods
+    end,
+}
+
+function LoadModule(name, ...)
+    if name == "Data/Rares" then
+        return {}
+    end
+    if name:sub(1, 13) == "Data/Uniques/" then
+        table.insert(deferredUniqueModules, name)
+        return {}
+    end
+    if name == "Modules/ModTools" then
+        local module = loadModule(name, ...)
+        local formatFlags, cache = modLib.formatFlags, {}
+        function modLib.formatFlags(flags, src)
+            if flags == 0 then
+                return "-"
+            end
+            local names = cache[src]
+            if not names then
+                names = {}
+                cache[src] = names
+            end
+            names[flags] = names[flags] or formatFlags(flags, src)
+            return names[flags]
+        end
+        return module
+    end
+    if name == "Classes/ItemsTab" then
+        local parseMod = modLib.parseMod
+        modLib.parseMod = function() end
+        local ok, r1, r2 = pcall(loadModule, name, ...)
+        modLib.parseMod = parseMod
+        if not ok then
+            error(r1, 0)
+        end
+        local itemsTabClass = common and common.classes and common.classes.ItemsTab
+        if itemsTabClass and itemsTabClass.ItemsTab then
+            local initItemsTab = itemsTabClass.ItemsTab
+            function itemsTabClass:ItemsTab(...)
+                local result = initItemsTab(self, ...)
+                for _, slot in pairs(self.runeSlots or {}) do
+                    for _, rune in ipairs(slot.list or {}) do
+                        if rune.name ~= "None" and not getmetatable(rune) then
+                            rune.mods = nil
+                            setmetatable(rune, lazyRuneModsMT)
+                        end
+                    end
+                end
+                return result
+            end
+        end
+        return r1, r2
+    end
+    if name == "Classes/PassiveTreeView" then
+        local r1, r2 = loadModule(name, ...)
+        if common and common.classes and common.classes.PassiveTreeView then
+            common.classes.PassiveTreeView.Draw = function() end
+        end
+        return r1, r2
+    end
+    return loadModule(name, ...)
+end
+runCallback("OnInit")
+assert(not __mainObject__.promptMsg, __mainObject__.promptMsg)
+
+local mainObj = __mainObject__.main
+mainObj.onFrameFuncs["LoadItems"] = nil
+mainObj.uniqueDB.loading = nil
+mainObj.rareDB.loading = nil
+
+local function indexUniques()
+    for _, moduleName in ipairs(deferredUniqueModules) do
+        local loaded = loadModule(moduleName)
+        if type(loaded) == "table" then
+            data.uniques[moduleName] = loaded
+        end
+    end
+    deferredUniqueModules = {}
+    local byTitle = {}
+    for _, typeList in pairs(data.uniques) do
+        for _, raw in pairs(typeList) do
+            for line in sanitiseText(raw):gmatch("%s*([^\n]*%S)") do
+                local title = escapeGGGString(line)
+                if not title:match("^Item Class:") and not title:match("^Rarity:") and title ~= "--------" then
+                    byTitle[title] = byTitle[title] or {}
+                    table.insert(byTitle[title], raw)
+                    break
+                end
+            end
+        end
+    end
+    return byTitle
+end
+
+local function loadUniques(list, raws)
+    for _, raw in ipairs(raws) do
+        local item = new("Item"):Item(raw, "UNIQUE", true)
+        if item.base then
+            itemLib.addRuneforgingBaseVariants(item)
+            rawset(list, item.name, item)
+        end
+    end
+end
+
+local uniqueRawByTitle, loadingTitle = nil, {}
+setmetatable(mainObj.uniqueDB.list, {
+    __index = function(list, name)
+        if type(name) ~= "string" then
+            return
+        end
+        local pos = name:find(", ", 1, true)
+        while pos do
+            local title = name:sub(1, pos - 1)
+            uniqueRawByTitle = uniqueRawByTitle or indexUniques()
+            local raws = uniqueRawByTitle[title]
+            if raws and not loadingTitle[title] then
+                loadingTitle[title] = true
+                local ok, err = pcall(loadUniques, list, raws)
+                loadingTitle[title] = nil
+                if not ok then
+                    error(err, 0)
+                end
+                uniqueRawByTitle[title] = nil
+                local item = rawget(list, name)
+                if item then
+                    return item
+                end
+            end
+            pos = name:find(", ", pos + 2, true)
+        end
+    end,
+})
+
+build = mainObj.modes["BUILD"]
+
+function loadBuildFromXML(xmlText, name)
+    mainObj:SetMode("BUILD", false, name or "", xmlText)
+    runCallback("OnFrame")
+end
+
 local json = require("dkjson")
 
 local statKeys = {
@@ -390,36 +571,59 @@ local function selectSkill(groupIndex, effectId)
     error("PoB2 could not select that skill in the active weapon set.", 0)
 end
 
-local loadedXml = nil
+local function loadComparison(xml)
+    if GlobalCache and GlobalCache.cachedData then
+        wipeGlobalCache()
+    end
+    loadBuildFromXML(xml, "Comparison")
+    runCallback("OnFrame")
+end
+
+local loadedXml, defaultGroup, defaultSkills, activeGroup, activeEffect
 local function compare(xml, raw, groupIndex, effectId)
     __mainObject__.promptMsg = nil
     if xml ~= loadedXml then
-        if GlobalCache and GlobalCache.cachedData then
-            wipeGlobalCache()
-        end
         loadedXml = nil
-        loadBuildFromXML(xml, "Comparison")
-        runCallback("OnFrame")
+        local ok, err = pcall(loadComparison, xml)
+        if not collectgarbage("isrunning") then
+            collectgarbage("restart")
+        end
+        if not ok then
+            error(err, 0)
+        end
         if __mainObject__.promptMsg then
             error(StripEscapes(__mainObject__.promptMsg), 0)
         end
         if not build.targetVersion or not (build.calcsTab and build.calcsTab.mainEnv) then
             error("Cannot load this build. Open and save it in Path of Building 2 first.", 0)
         end
+        defaultGroup, defaultSkills = build.mainSocketGroup, {}
+        for index, group in ipairs(build.skillsTab.socketGroupList) do
+            defaultSkills[index] = group.mainActiveSkill
+        end
+        activeGroup, activeEffect = nil, nil
     end
 
-    if groupIndex then
+    if groupIndex ~= activeGroup or effectId ~= activeEffect then
         loadedXml = nil
-        selectSkill(tonumber(groupIndex), effectId)
+        build.mainSocketGroup = defaultGroup
+        for index, group in ipairs(build.skillsTab.socketGroupList) do
+            group.mainActiveSkill = defaultSkills[index]
+        end
+        if groupIndex then
+            selectSkill(tonumber(groupIndex), effectId)
+        else
+            build.buildFlag = true
+            runCallback("OnFrame")
+        end
+        activeGroup, activeEffect = groupIndex, effectId
     end
     local mainSkill = build.calcsTab.mainEnv.player.mainSkill
     local effect = mainSkill and mainSkill.activeEffect
     if not (effect and effect.grantedEffect and effect.grantedEffect.name) then
         error("Select a main skill in PoB2 and save the build first.", 0)
     end
-    if not groupIndex then
-        loadedXml = xml
-    end
+    loadedXml = xml
     local selected = selection(build.calcsTab.mainEnv)
     if raw == "" then
         return json.encode(selected)

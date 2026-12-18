@@ -140,7 +140,7 @@ class BuildControls:
             if path:
                 profile = load_profile(path)
             name = skill or (profile or {}).get("skill")
-            selection = selection_for(self.app.build, self.app.workers.run, name)
+            selection = selection_for(self.app.build, self.app.workers.compare, name)
             return q.setup(selection, profile, imported=bool(path))
 
         def show(draft):
@@ -182,7 +182,7 @@ class BuildControls:
         profile = self.form.profile()
         if profile["metric"] not in q.available_metrics(self.form.action_stats):
             raise ValueError("Choose an available damage option in Advanced.")
-        self.start(lambda: activate(self.app.build, profile, self.app.workers.run), saved)
+        self.start(lambda: activate(self.app.build, profile, self.app.workers.compare), saved)
 
     def pick(self, *, export=False, log=False):
         self.picking = True
@@ -203,7 +203,7 @@ class BuildControls:
         settings = Settings(data["wiki"], path, character, data["missing_spirit"])
 
         def commit():
-            selection = selection_for(self.app.build, self.app.workers.run) if data["bind"] and path else None
+            selection = selection_for(self.app.build, self.app.workers.compare) if data["bind"] and path else None
             settings.save(self.local)
             return selection
 

@@ -1,14 +1,18 @@
 """Replay a recorded item at the hook callback without sending keys or using the clipboard."""
 
 import argparse
+import atexit
+from concurrent.futures import Future
 import ctypes as c
 from ctypes import wintypes as w
+import gc
+import io
 import json
 from pathlib import Path
+from threading import Event
 import time
-from concurrent.futures import Future
 
-from PIL import ImageGrab
+from PIL import Image, ImageOps
 
 from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
@@ -43,8 +47,14 @@ class Recording:
         return 0
 
 
+def freeze_imports():
+    # Keep imported modules out of Python.NET's repeated full collections at shutdown.
+    gc.collect()
+    gc.freeze()
+    atexit.register(gc.unfreeze)  # Python.NET registers unload later, so it runs first.
 
-def drive(app, monitor, journey, *, listen=False):
+
+def drive(app, monitor, journey, *, listen=False, warm=True):
     result = Future()
 
     def replay():
@@ -62,7 +72,7 @@ def drive(app, monitor, journey, *, listen=False):
         finally:
             app.quit()
 
-    app.run(replay=replay, monitor=monitor, listen=listen)
+    app.run(replay=replay, monitor=monitor, listen=listen, warm=warm)
     return result.result()
 
 
@@ -71,8 +81,42 @@ def wait(predicate, label, timeout=65):
     while time.monotonic() < until:
         if predicate():
             return
-        time.sleep(.05)
+        time.sleep(.005)
     raise RuntimeError("Timed out waiting for " + label)
+
+
+def wait_tick(app, label):
+    tick = Event()
+
+    def synced(sender, event):
+        tick.set()
+
+    app.timer.Tick += synced
+    try:
+        if not tick.wait(3):
+            raise RuntimeError(f"No UI tick after {label}")
+    finally:
+        app.timer.Tick -= synced
+
+
+def wait_panel(app, bounds, label):
+    panel = app.hook.panel
+
+    def positioned():
+        return (bool(user.IsWindowVisible(w.HWND(panel))) == bool(bounds)
+                and (bounds is None or window_rect(panel) == bounds))
+
+    wait(positioned, f"{label} at {bounds}", 3)
+    wait_tick(app, label)
+    if not positioned():
+        raise RuntimeError(f"{label} moved from {bounds} on next sync")
+
+
+def wait_promise(app, expression):
+    done = Future()
+    app.window.evaluate_js(f"({expression}).then(() => true)", done.set_result)
+    if done.result(timeout=3) is not True:
+        raise RuntimeError(f"WebView2 rejected {expression}")
 
 
 def click(app, title):
@@ -99,7 +143,9 @@ def send_input(app, method, **params):
 def mouse(app, kind, x, y):
     send_input(app, "dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1,
                buttons=0 if kind == "mouseReleased" else 1)
-    time.sleep(.12)
+    wait_promise(app, "queue")
+    wait(app.events.empty, kind, 3)
+    wait_tick(app, kind)
 
 
 def drag(app, dx, dy, *, x=190, y=28, held=None):
@@ -112,19 +158,45 @@ def drag(app, dx, dy, *, x=190, y=28, held=None):
     mouse(app, "mouseReleased", x * zoom, y * zoom)
 
 
+def grab_panel(rect):
+    from System.Drawing import Bitmap, Graphics
+    from System.Drawing.Imaging import ImageFormat
+    from System.IO import MemoryStream
+
+    left, top, right, bottom = rect
+    with Bitmap(right - left, bottom - top) as bitmap, MemoryStream() as stream:
+        with Graphics.FromImage(bitmap) as graphics:
+            graphics.CopyFromScreen(left, top, 0, 0, bitmap.Size)
+        bitmap.Save(stream, ImageFormat.Bmp)
+        image = Image.open(io.BytesIO(stream.ToArray()))
+        image.load()
+        return image
+
+
 def screenshot(app, path):
-    time.sleep(.8)
-    rect = window_rect(app.hook.panel)
+    wait_promise(app, """Promise.allSettled(document.getAnimations().map(a => a.finished))
+        .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))""")
+    c.OleDLL("dwmapi").DwmFlush()
     with verification_monitor() as monitor:
-        monitor.check(path.name, app.hook.panel)
-    assert user.IsWindowVisible(app.panel.hwnd)
-    image = ImageGrab.grab(bbox=rect, all_screens=True)
+        until = time.monotonic() + 3
+        while True:
+            rect = window_rect(app.hook.panel)
+            monitor.check(path.name, app.hook.panel, rect)
+            assert user.IsWindowVisible(app.panel.hwnd)
+            style = user.GetWindowLongW(app.panel.hwnd, -20)
+            assert style & 8, "Panel is not topmost"
+            assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
+            image = grab_panel(rect)
+            # Rounded corners can expose desktop pixels in a blank capture.
+            painted = (image.size == app.panel.bounds[2:]
+                       and ImageOps.crop(image, border=8).getcolors(150) is None)
+            if painted or time.monotonic() >= until:
+                break
+            time.sleep(.02)
     assert image.size == app.panel.bounds[2:]
-    image.save(path)
-    style = user.GetWindowLongW(app.panel.hwnd, -20)
-    assert style & 8, "Panel is not topmost"
-    assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
+    image.save(path, compress_level=1)
     assert len(image.getcolors(1000000)) > 150, "Blank WebView2 capture"
+    assert painted, "Blank WebView2 interior"
 
 
 def check_table(app):
@@ -172,7 +244,8 @@ def replay(args, monitor):
             hook.callback(0, 0x101 if up else 0x100, c.addressof(event))
 
         def check(bounds):
-            time.sleep(.2)
+            label = "Visible panel" if bounds else "Hidden panel"
+            wait_panel(overlay, bounds, label)
             hwnd = overlay.panel.hwnd
             if user.GetForegroundWindow() == hwnd.value:
                 raise RuntimeError("Gear Check took focus")
@@ -180,7 +253,7 @@ def replay(args, monitor):
                 raise RuntimeError("Gear Check exited instead of hiding")
             if bool(user.IsWindowVisible(hwnd)) != bool(bounds):
                 raise RuntimeError(f"Expected panel bounds {bounds}")
-            monitor.check("Visible panel" if bounds else "Hidden panel", hook.panel, bounds)
+            monitor.check(label, hook.panel, bounds)
 
         def toggle():
             key(F9)
@@ -243,4 +316,5 @@ def replay(args, monitor):
 
 
 if __name__ == "__main__":
+    freeze_imports()
     main()

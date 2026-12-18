@@ -1,34 +1,24 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zlib
 
-from compare import Engine, rank, read_build, read_item, verdict
+import parallel_unittest
+from compare import _check_lua, rank, read_build, read_item, verdict
+from suite_runtime import fresh_engine, shared_engine as engine, shared_worker
+from workers import CompareWorker
 
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "fixtures/deadeye.xml"
 STORMWEAVER = ROOT / "fixtures/stormweaver.xml"
 DEFENCES = ("Life", "EnergyShield", "FireResist", "ColdResist", "LightningResist", "ChaosResist")
-_engine = None
-
-
-def engine():
-    global _engine
-    if _engine is None:
-        _engine = Engine().__enter__()
-    return _engine
-
-
-def tearDownModule():
-    global _engine
-    if _engine is not None:
-        _engine.close()
-        _engine = None
 
 
 def compare(item, build=BUILD, *, pipe=False):
@@ -42,7 +32,128 @@ def compare(item, build=BUILD, *, pipe=False):
     return json.loads(output.stdout)
 
 
+class WorkerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.worker = shared_worker()
+
+    def cli(self, *args, input=None):
+        command = [sys.executable, ROOT / "compare.py", *args]
+        return self.worker.run(command, timeout=60, input=input, cwd=ROOT)
+
+    def test_piped_item_and_file_use_the_warmed_worker(self):
+        self.worker.warm()
+        child = self.worker.process
+        belt = ROOT / "fixtures/belt.txt"
+        result = self.cli(STORMWEAVER, "--json", input=belt.read_bytes())
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        data = json.loads(result.stdout)
+        self.assertEqual(data["skill"], "Ember Fusillade")
+        swap, = data["comparisons"]
+        self.assertEqual((swap["verdict"], swap["reason"]), ("upgrade", "+86 Effective Hit Pool (+14.1%)"))
+        text = self.cli(STORMWEAVER, "--tooltip", belt)
+        self.assertEqual((text.returncode, text.stderr), (0, b""))
+        self.assertIn(b"UPGRADE  |  +86 Effective Hit Pool (+14.1%)", text.stdout)
+        self.assertIn(b"PoB2 tooltip", text.stdout)
+        self.assertIs(self.worker.process, child)
+
+    def test_switches_groups_and_effects_then_restores_the_saved_selection(self):
+        tree = ET.fromstring(read_build(ROOT / "fixtures/rhoa.pob"))
+        tree.find("Build").set("mainSocketGroup", "3")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        build = Path(folder) / "wind dancer.xml"
+        ET.ElementTree(tree).write(build, encoding="utf-8")
+
+        def selection(*args):
+            result = self.cli(build, "--selection", *args)
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            return json.loads(result.stdout)
+
+        saved = selection()
+        main, = [s for s in saved["skills"] if s["main"]]
+        self.assertEqual((main["name"], main["group"]), ("Wind Dancer", 3))
+        gale = selection("--skill", "Gale Force")
+        self.assertAlmostEqual(gale["stats"]["CombinedDPS"], 791.57, places=2)
+        self.assertEqual(selection("--skill=Gale Force"), gale)
+        arrow = selection("--skill", "Lightning Arrow")
+        self.assertEqual([s["name"] for s in arrow["skills"] if s["main"]], ["Lightning Arrow"])
+        self.assertEqual(selection("--skill", "Gale Force"), gale)
+        self.assertEqual(selection(), saved)
+
+    def test_rejected_requests_do_not_consume_the_next_line(self):
+        for args, item, message in [
+            (["--selection", "--fingerprint", "changed"], None, b"Save changed"),
+            (["--json"], None, b"No item supplied"),
+            (["--json"], b"invalid", b"PoB"),
+            (["--unknown"], None, b"unrecognized arguments"),
+        ]:
+            with self.subTest(args=args, item=item):
+                result = self.cli(STORMWEAVER, *args, input=item)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+                self.assertIn(b"compare.py: error: ", result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+        result = self.cli(STORMWEAVER, "--selection")
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(json.loads(result.stdout)["level"], 34)
+
+    def test_timeout_during_write_and_unexpected_exit_are_recoverable(self):
+        command = [sys.executable, "-B", ROOT / "compare.py", STORMWEAVER, "--selection"]
+        with CompareWorker() as worker:
+            worker.warm()
+            first = worker.process
+            with self.assertRaises(subprocess.TimeoutExpired):
+                worker.run(command, timeout=.05, input=b"x" * 1_000_000)
+            self.assertIsNotNone(first.poll())
+            worker.warm()
+            worker.process.kill()
+            worker.process.wait(timeout=5)
+            result = worker.run(command, timeout=60)
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            self.assertEqual(json.loads(result.stdout)["ascendancy"], "Stormweaver")
+            last = worker.process
+        self.assertEqual(last.returncode, 0)
+        with self.assertRaises(OSError):
+            worker.run(command, timeout=1)
+
+
 class TooltipParity(unittest.TestCase):
+    def test_unique_item_lookup(self):
+        xml = read_build(STORMWEAVER)
+        for title, expected in [("Goldrim", "Goldrim"), ("Unknown Helmet", None)]:
+            with self.subTest(title=title):
+                item = engine().run(xml, f"Rarity: Unique\n{title}\nFelt Cap")["item_info"]
+                self.assertEqual(item["unique"], expected)
+                self.assertEqual(item["required_level"], 10)
+
+    def test_character_rune_mods_load_lazily(self):
+        eng = engine()
+        eng.run(read_build(STORMWEAVER), "")
+        lua, state = eng._lua, eng._state
+        script = (
+            b'local slot = build.itemsTab.runeSlots["Helmet Rune #1"]\n'
+            b'local found\n'
+            b'for _, rune in ipairs(slot.list) do\n'
+            b'    if rune.name == "Desert Rune" then found = rune; break end\n'
+            b'end\n'
+            b'assert(found and #found.mods > 0 and found.mods[1].source == "Rune:Desert Rune")\n'
+        )
+        _check_lua(lua, state, lua.luaL_loadstring(state, script))
+        _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+
+    def test_corrupt_first_build_recovers(self):
+        belt = read_item(ROOT / "fixtures/belt.txt")
+        fresh = fresh_engine()
+        with self.assertRaises(RuntimeError):
+            fresh.run("<PathOfBuilding2><Build", belt)
+        lua, state = fresh._lua, fresh._state
+        _check_lua(lua, state, lua.luaL_loadstring(state, b'assert(collectgarbage("isrunning"))'))
+        _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+        data = fresh.compare(read_build(STORMWEAVER), belt)
+        self.assertEqual(data["skill"], "Ember Fusillade")
+        swap, = data["comparisons"]
+        self.assertEqual((swap["verdict"], swap["after"]["Life"]), ("upgrade", 580))
+
     def test_stormweaver_belt(self):
         data = compare("belt.txt", STORMWEAVER)
         self.assertEqual(data["ascendancy"], "Stormweaver")
@@ -71,12 +182,17 @@ class TooltipParity(unittest.TestCase):
         self.assertEqual(verdict(after, before, "Stormweaver")[0], "upgrade")
 
     def test_bows(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = {
+                "upgrade": pool.submit(compare, "upgrade.txt", pipe=True),
+                "downgrade": pool.submit(compare, "downgrade.txt"),
+            }
         for name, hit, total, percent in [
             ("upgrade", "+23,786.9", "+23,111.7", "+50.3%"),
             ("downgrade", "-22,839.9", "-23,515.1", "-51.2%"),
         ]:
             with self.subTest(name=name):
-                data = compare(name + ".txt", pipe=name == "upgrade")
+                data = runs[name].result()
                 self.assertEqual(data["ascendancy"], "Deadeye")
                 self.assertEqual(data["profile"], "generic")
                 self.assertEqual(data["skill"], "Ice Shot")
@@ -153,10 +269,16 @@ class TooltipParity(unittest.TestCase):
             self.assertAlmostEqual(swap["before"]["MinionCombinedDPS"], 179.1, places=1)
 
     def test_invalid_inputs(self):
-        for build, item in [(ROOT / "fixtures/upgrade.txt", b"text"), (BUILD, b""), (BUILD, b"invalid")]:
+        cases = [(ROOT / "fixtures/upgrade.txt", b"text"), (BUILD, b""), (BUILD, b"invalid")]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            runs = [
+                pool.submit(subprocess.run, [sys.executable, "compare.py", build, "--json"],
+                            cwd=ROOT, input=item, capture_output=True)
+                for build, item in cases
+            ]
+        for (build, item), run in zip(cases, runs):
             with self.subTest(build=build, item=item):
-                result = subprocess.run([sys.executable, "compare.py", build, "--json"],
-                                        cwd=ROOT, input=item, capture_output=True)
+                result = run.result()
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(result.stdout)
                 self.assertNotIn(b"Traceback", result.stderr)
@@ -297,6 +419,10 @@ class BuildTradeoffs(unittest.TestCase):
         self.assertEqual(decision, "downgrade")
         self.assertIn("Cold", reason)
         self.assertIn("Fire", reason)
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from build_profile import check_selection, load_profile
 from hotkey import CopyHook
 from live import Refresh, build_path
 from overlay import Overlay
-from verify_overlay import Recording, click, drive, screenshot, wait, wait_for
+from verify_overlay import Recording, click, drive, freeze_imports, screenshot, wait, wait_for
 from verify_screen import panel_bounds, verification_monitor
 
 
@@ -183,4 +183,5 @@ def main():
 
 
 if __name__ == "__main__":
+    freeze_imports()
     main()

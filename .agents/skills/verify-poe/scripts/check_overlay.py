@@ -70,7 +70,8 @@ def game_window(monitor, area):
     finally:
         try:
             if gui.GetForegroundWindow() == hwnd and gui.IsWindow(previous):
-                activate(previous)
+                # Explorer can leave a taskbar child in the foreground after tray Quit.
+                activate(gui.GetAncestor(previous, win32con.GA_ROOT))
         finally:
             gui.DestroyWindow(hwnd)
             gui.UnregisterClass(atom, game.hInstance)
@@ -118,12 +119,11 @@ def check_clicks(game, area):
 
 
 def replay(proof, monitor, mode=None):
-    import time
     import win32gui as gui
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
     from overlay import Overlay
     from verify_overlay import Recording, check_table, screenshot, wait_for
-    from verify_overlay import drive, drag, mouse, send_input, wait
+    from verify_overlay import drive, drag, mouse, send_input, wait, wait_panel
     from verify_screen import panel_bounds
 
     class Game(Recording, Windows):
@@ -177,7 +177,7 @@ def replay(proof, monitor, mode=None):
             hook.callback(0, 0x101, c.addressof(event))
 
     def check(action, visible):
-        time.sleep(.25)
+        wait_panel(app, bounds if visible else None, action)
         foreground = gui.GetForegroundWindow()
         print(action, "panel", panel, "visible", gui.IsWindowVisible(panel), "foreground", foreground)
         require(gui.IsWindow(panel) and bool(gui.IsWindowVisible(panel)) == visible, action)

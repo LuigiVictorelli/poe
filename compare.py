@@ -4,13 +4,14 @@ import argparse
 import base64
 import ctypes as c
 import hashlib
+import io
 import json
 import math
 import os
 import sys
 import xml.etree.ElementTree as ET
 import zlib
-from contextlib import ExitStack, chdir
+from contextlib import ExitStack, chdir, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import NamedTuple
 
@@ -50,11 +51,13 @@ def read_build(path):
     return xml
 
 
-def read_item(path):
+def read_item(path, stdin_bytes=None):
     if path:
         item = path.read_text(encoding="utf-8-sig")
+    elif stdin_bytes is not None:
+        item = stdin_bytes.decode("utf-8-sig")
     elif sys.stdin.isatty():
-        print("Paste the Ctrl+C item text, then enter a blank line.", file=sys.stderr)
+        print("Paste the Ctrl+C item text, then enter a blank line.", file=sys.__stderr__)
         lines = []
         for line in sys.stdin:
             if not line.strip():
@@ -120,10 +123,13 @@ def _call_comparison(lua, state, *args):
     return json.loads(lua.lua_tolstring(state, -1, None))
 
 
-def run_pob(xml, item, *, script=ROOT / "compare.lua"):
+def run_pob(xml, item, *, script=ROOT / "compare.lua", bootstrap=None):
     engine = engine_path()
     with chdir(engine / "src"), ExitStack() as stack:
-        lua, state = _load_script(stack, engine / "runtime", script)
+        lua, state = _load_script(stack, engine / "runtime", bootstrap or script)
+        if bootstrap:
+            _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+            _check_lua(lua, state, lua.luaL_loadstring(state, script.read_bytes()))
         return _call_comparison(lua, state, xml, item)
 
 
@@ -140,6 +146,8 @@ def _requested_skill(selection, name):
 class Engine:
     def __init__(self):
         self._state = None
+        self._skill_xml = None
+        self._saved_selection_data = None
 
     def __enter__(self):
         if self._state is not None:
@@ -160,7 +168,15 @@ class Engine:
     def close(self):
         if self._state is not None:
             self._state = None
+            self._skill_xml = None
+            self._saved_selection_data = None
             self._resources.close()
+
+    def _saved_selection(self, xml):
+        if self._skill_xml != xml:
+            self._saved_selection_data = self._run(xml, "")
+            self._skill_xml = xml
+        return self._saved_selection_data
 
     def _run(self, *args):
         if self._state is None:
@@ -174,17 +190,17 @@ class Engine:
                 lua.lua_settop(state, 1)
 
     def run(self, xml, item, *, skill=None):
+        xml = xml.replace("\r\n", "\n").strip()
         if skill is None:
             return self._run(xml, item)
-        saved = self._run(xml, "")
         try:
-            target = _requested_skill(saved, skill)
+            target = _requested_skill(self._saved_selection(xml), skill)
         except ValueError:
             if not item:
                 raise
             return self._run(xml, item)
         if target["main"]:
-            return self._run(xml, item) if item else saved
+            return self._run(xml, item)
         return self._run(xml, item, str(target["group"]), target["effect"])
 
     def compare(self, xml, item, *, skill=None):
@@ -333,8 +349,8 @@ def show(result, tooltip):
                 print(f"Warning: {line}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def _cli(argv, stdin_bytes, engine):
+    parser = argparse.ArgumentParser(prog="compare.py", description=__doc__)
     parser.add_argument("build", type=Path, metavar="BUILD", help="PoB2 XML or export code file")
     parser.add_argument("item", type=Path, metavar="ITEM", nargs="?", help="UTF-8 item file (default: stdin)")
     parser.add_argument("--json", action="store_true", help="print JSON including the tooltip")
@@ -342,14 +358,14 @@ def main():
     parser.add_argument("--skill", help=argparse.SUPPRESS)
     parser.add_argument("--fingerprint", help=argparse.SUPPRESS)
     parser.add_argument("--tooltip", action="store_true", help="also show the complete PoB2 tooltip")
-    args = parser.parse_intermixed_args()
+    args = parser.parse_intermixed_args(argv)
     try:
         xml = read_build(args.build)
         if args.fingerprint and hashlib.sha256(xml.encode()).hexdigest() != args.fingerprint:
             raise ValueError("Save changed. Copy the item again.")
-        item = "" if args.selection else read_item(args.item)
-        with Engine() as engine:
-            result = engine.run(xml, item, skill=args.skill)
+        item = "" if args.selection else read_item(args.item, stdin_bytes)
+        with Engine() if engine is None else nullcontext(engine) as active:
+            result = active.run(xml, item, skill=args.skill)
         if not args.selection:
             score(result)
         if args.json or args.selection:
@@ -360,5 +376,53 @@ def main():
         parser.error(str(exc))
 
 
+def run_cli(argv, stdin_bytes=None, *, engine=None) -> tuple[int, bytes, bytes]:
+    def capture(stream):
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        errors = getattr(stream, "errors", None) or "strict"
+        return io.TextIOWrapper(io.BytesIO(), encoding=encoding, errors=errors, write_through=True)
+
+    out, err = capture(sys.stdout), capture(sys.stderr)
+    with redirect_stdout(out), redirect_stderr(err):
+        try:
+            _cli(argv, stdin_bytes, engine)
+            code = 0
+        except SystemExit as exc:
+            code = exc.code
+    return code, out.buffer.getvalue(), err.buffer.getvalue()
+
+
+def try_preload(engine, path):
+    try:
+        engine.run(read_build(path), "")
+    except (OSError, ValueError, RuntimeError, ET.ParseError):
+        pass
+
+
+def worker(preload=None):
+    with Engine() as engine:
+        if preload is not None:
+            try_preload(engine, preload)
+        for line in sys.stdin.buffer:
+            request = json.loads(line)
+            stdin = base64.b64decode(request.get("stdin") or "")
+            code, out, err = run_cli(request["argv"], stdin, engine=engine)
+            response = dict(returncode=code, stdout=base64.b64encode(out).decode(),
+                            stderr=base64.b64encode(err).decode())
+            sys.stdout.buffer.write(json.dumps(response).encode() + b"\n")
+            sys.stdout.buffer.flush()
+
+
+def main():
+    if sys.argv[1:] == ["--worker"]:
+        return worker()
+    if len(sys.argv) == 4 and sys.argv[1:3] == ["--worker", "--preload"]:
+        return worker(Path(sys.argv[3]))
+    code, out, err = run_cli(sys.argv[1:])
+    sys.stdout.buffer.write(out)
+    sys.stderr.buffer.write(err)
+    return code
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

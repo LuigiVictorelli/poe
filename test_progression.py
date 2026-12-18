@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import parallel_unittest
 from progression import Tracker, _open_shared, _registry, choose_stage
 
 
@@ -213,3 +214,7 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.tracker.poll(), unavailable)
         self.clock += 1
         self.assertEqual(self.tracker.poll(), dict(unavailable, level=35, age=0, unavailable=False))
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)
