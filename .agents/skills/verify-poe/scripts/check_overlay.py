@@ -26,13 +26,20 @@ def game_window(monitor, area):
     import win32process
     from hotkey import is_game
 
+    def receive(hwnd, message, key, data):
+        if message in (win32con.WM_LBUTTONDOWN, win32con.WM_LBUTTONUP):
+            return gui.GetFocus() == hwnd
+        return gui.DefWindowProc(hwnd, message, key, data)
+
     previous = gui.GetForegroundWindow()
+    require(not is_game(previous), "Cannot activate a test window over live PoE2")
     game = gui.WNDCLASS()
     game.lpszClassName = "POEWindowClass"
     game.hInstance = win32api.GetModuleHandle(None)
-    game.lpfnWndProc = gui.DefWindowProc
+    game.hbrBackground = gui.GetStockObject(win32con.BLACK_BRUSH)
+    game.lpfnWndProc = receive
     atom = gui.RegisterClass(game)
-    hwnd = gui.CreateWindow(atom, "Path of Exile 2", win32con.WS_POPUP | win32con.WS_VISIBLE,
+    hwnd = gui.CreateWindow(atom, "Path of Exile 2", win32con.WS_POPUP,
                             *area, 0, 0, game.hInstance, None)
 
     def activate(target):
@@ -40,6 +47,8 @@ def game_window(monitor, area):
         other = win32process.GetWindowThreadProcessId(previous)[0]
         win32process.AttachThreadInput(current, other, True)
         try:
+            if target == hwnd:
+                gui.ShowWindow(hwnd, win32con.SW_SHOW)
             gui.SetForegroundWindow(target)
         finally:
             win32process.AttachThreadInput(current, other, False)
@@ -48,8 +57,7 @@ def game_window(monitor, area):
         x, y, width, height = area
         monitor.check("Generated game", hwnd, (x, y, x + width, y + height))
         try:
-            if gui.GetForegroundWindow() != hwnd:
-                activate(hwnd)
+            activate(hwnd)
         except win32api.error as error:
             if error.winerror != 5 or error.funcname != "AttachThreadInput":
                 raise
@@ -98,7 +106,18 @@ def active_game(monitor, area):
             task.result()
 
 
-def replay(proof, monitor, restart=False):
+def check_clicks(game, area):
+    import win32con
+    import win32gui as gui
+
+    for x, y in [(8, 8), (area[2] - 8, 8)]:
+        point = area[0] + x, area[1] + y
+        require(gui.WindowFromPoint(point) == game, f"Click intercepted at {point}")
+        for msg, key in [(win32con.WM_LBUTTONDOWN, 1), (win32con.WM_LBUTTONUP, 0)]:
+            require(gui.SendMessage(game, msg, key, x | y << 16), "Game lost keyboard focus")
+
+
+def replay(proof, monitor, mode=None):
     import time
     import win32gui as gui
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
@@ -131,7 +150,19 @@ def replay(proof, monitor, restart=False):
         top = min(client[1] + offset[1], monitor.bottom - height)
         return left, top, left + width, top + height
 
-    if restart:
+    position = proof / "position.txt"
+    screen = monitor
+    if mode == "--popup":
+        import win32api
+        from verify_screen import Monitor
+        display = win32api.GetMonitorInfo(win32api.MonitorFromPoint(monitor[:2]))
+        screen = Monitor(*display["Monitor"])
+        area = screen.left, screen.top, screen.right - screen.left, screen.bottom - screen.top
+        offset = 620, 222
+        position = proof / "fullscreen.txt"
+        position.write_text("%d %d" % offset, encoding="ascii")
+        bounds = placed(area)
+    elif mode == "--restart":
         area = resized
         bounds = placed(area)
     recording = Game(area)
@@ -153,13 +184,30 @@ def replay(proof, monitor, restart=False):
         monitor.check(action, panel, bounds if visible else None)
         require(foreground == expected, f"Foreground changed during {action}")
 
-    app = Overlay(BUILD, hook, position_path=proof / "position.txt")
+    app = Overlay(BUILD, hook, position_path=position)
     panel = expected = None
+
+    def fullscreen(game):
+        changes = []
+        app.window.native.VisibleChanged += lambda sender, event: changes.append(sender.Visible)
+        print(sys.executable, "popup", hex(gui.GetWindowLong(game, -16) & 0xffffffff),
+              "exstyle", hex(gui.GetWindowLong(game, -20)), "offset", offset)
+        for cycle in range(3):
+            for visible in (True, False):
+                press(F9)
+                check("F9 show" if visible else "F9 hide", visible)
+                if visible and not cycle:
+                    screenshot(app, proof / "fullscreen.png")
+                check_clicks(game, area)
+                check("Game clicks", visible)
+                require(changes == [visible], f"Unexpected visibility changes {changes}")
+                changes.clear()
+        print("PASS fullscreen F9 and game clicks")
 
     def journey():
         nonlocal panel, expected, bounds, recording
         panel = hook.panel
-        with active_game(monitor, area) as game:
+        with active_game(screen, area) as game:
             if game:
                 recording.allowed = game
                 require(recording.game() == window_pid(game), "Generated game is not foreground")
@@ -171,8 +219,12 @@ def replay(proof, monitor, restart=False):
                 print("Recorded game bounds", area, "external foreground", expected)
                 hook.windows = recording = Recording(area)
             check("Startup", False)
+            if mode == "--popup":
+                if game:
+                    fullscreen(game)
+                return bool(game)
             press(F9)
-            if restart:
+            if mode == "--restart":
                 check("Restart", True)
                 screenshot(app, proof / "restart.png")
                 print("PASS restored offset in new process", offset)
@@ -244,14 +296,19 @@ def drive(proof, log):
         return 2
 
     import win32gui as gui
+    from hotkey import is_game
     from verify_screen import verification_monitor
 
-    if not gui.GetForegroundWindow():
-        print("verified-unreachable: no foreground window for the panel or desktop launch")
+    foreground = gui.GetForegroundWindow()
+    if not foreground or is_game(foreground):
+        print("verified-unreachable: no foreground window or live PoE2 in foreground")
         return 2
 
     doctor = [sys.executable, "-B", "verify.py", "--doctor", BUILD]
     subprocess.run(doctor, stdout=log, stderr=log, check=True)
+    if "--fullscreen" in sys.argv:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        return subprocess.run([pythonw, "-uB", __file__, "--popup", proof], stdout=log, stderr=log).returncode
     with verification_monitor() as monitor:
         generated = replay(proof, monitor)
         restart = subprocess.run([sys.executable, "-B", __file__, "--restart", proof],
@@ -286,10 +343,10 @@ def main():
             check_desktop(BUILD, monitor)
         return 0
 
-    if sys.argv[1:2] == ["--restart"]:
+    if sys.argv[1:2] in (["--restart"], ["--popup"]):
         from verify_screen import verification_monitor
         with verification_monitor() as monitor:
-            return 0 if replay(Path(sys.argv[2]), monitor, restart=True) else 2
+            return 0 if replay(Path(sys.argv[2]), monitor, sys.argv[1]) else 2
 
     audit = ROOT / ".audit"
     audit.mkdir(exist_ok=True)

@@ -14,6 +14,14 @@ On a small display the client shrinks to fit. The check still requires the exact
 
 ## Compare and hide
 
+Run `python -B .agents/skills/verify-poe/scripts/check_overlay.py --fullscreen` separately with PoE2 in the background.
+The check runs WebView2 under `pythonw.exe` and fills the selected display with a generated game window.
+It starts at the saved offset `620 222` and replays three F9 show and hide cycles.
+Only the generated window receives mouse messages. Each click must reach the game with keyboard focus intact.
+Check `fullscreen.png` and look for `PASS fullscreen F9 and game clicks` in `run.log`.
+
+The standard check covers the following steps.
+
 1. Start with the panel hidden. Press F9 to show it. Check `ready.png` for the WebView2 frame, red X and copy prompt. F9 again hides it.
 2. Copy the recorded belt. In `verdict.png`, Havoc Strap should read **BETTER** and replace Onslaught Tether. Check +86 effective hit pool, +36 life, and −3.9 mana regeneration per second.
 3. Drag the title. Check the settled position in `drag.png` and the log. Subtract the game's top left from the panel's top left.

@@ -121,7 +121,9 @@ def screenshot(app, path):
     image = ImageGrab.grab(bbox=rect, all_screens=True)
     assert image.size == app.panel.bounds[2:]
     image.save(path)
-    assert user.GetWindowLongW(app.panel.hwnd, -20) & 8, "Panel is not topmost"
+    style = user.GetWindowLongW(app.panel.hwnd, -20)
+    assert style & 8, "Panel is not topmost"
+    assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
     assert len(image.getcolors(1000000)) > 150, "Blank WebView2 capture"
 
 
