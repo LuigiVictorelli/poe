@@ -3,6 +3,8 @@ package.cpath = "../runtime/?.dll"
 arg = {}
 print = function() end
 io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0) end
+-- Cold builds spend more time compiling traces than executing them.
+if jit then jit.off() end
 dofile("HeadlessWrapper.lua")
 local json = require("dkjson")
 

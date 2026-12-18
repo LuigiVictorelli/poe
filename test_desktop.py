@@ -12,6 +12,7 @@ from uuid import UUID
 from hotkey import CopyHook
 from install import install
 import overlay
+import parallel_unittest
 import tray
 from verify_overlay import Recording, drag, drive, freeze_imports, wait, wait_panel
 from verify_screen import panel_bounds, verification_monitor
@@ -143,7 +144,7 @@ def positions():
                 check("Bottom right", (monitor.right - (r - x), monitor.bottom - (b - y),
                                        monitor.right, monitor.bottom))
 
-        drive(app, monitor, journey)
+        drive(app, monitor, journey, warm=False)
 
 
 def quit_from_tray():
@@ -171,7 +172,11 @@ def quit_from_tray():
                 assert app.quitting
 
         future = window = None
-        drive(app, monitor, journey, listen=True)
+        drive(app, monitor, journey, listen=True, warm=False)
         assert future.result(timeout=5).returncode != 0
         assert not tray.user.IsWindow(window)
         assert [call.args[0] for call in notify.call_args_list] == [tray.NIM_ADD, tray.NIM_ADD, tray.NIM_DELETE]
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

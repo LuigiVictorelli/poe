@@ -5,9 +5,10 @@ import unittest
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
+import parallel_unittest
 from build_profile import validate
 from build_session import Copy, activate, revision, selection_for
-from suite_runtime import shared_worker
+from suite_runtime import shared_cli_run
 from test_build_profile import PROFILES
 
 FIXTURES = Path("fixtures")
@@ -20,7 +21,7 @@ class HybridComparison(unittest.TestCase):
         copy = Copy((FIXTURES / f"{item}.txt").read_text(encoding="utf-8"),
                     validate(profile), state, None, False, revision(build))
         with patch("tradeoff.ask_codex") as ask:
-            result = copy.compare(build, shared_worker().run)
+            result = copy.compare(build, shared_cli_run)
             ask.assert_not_called()
         for swap in result["comparisons"]:
             verdict = swap["judgement"]
@@ -42,7 +43,7 @@ class HybridComparison(unittest.TestCase):
             original = SAVE.read_bytes()
             build.write_bytes(original)
             draft = STORM | {"skill": "Ice Nova", "damage": ["cold"]}
-            run = shared_worker().run
+            run = shared_cli_run
             with patch("build_profile.profile_path", return_value=build.with_suffix(".json")):
                 profile, selection = activate(build, draft, run)
             main, = [s for s in selection["skills"] if s["main"]]
@@ -89,37 +90,41 @@ class HybridComparison(unittest.TestCase):
             self.assertEqual(swap["judgement"]["stage_source"], "area")
 
     def test_minion_metric_and_uncertain_rotation_or_quality(self):
-        for fixture, base, asc, skill, delivery, metric, item, issue in (
-            ("rhoa", "Ranger", "Deadeye", "Rhoa Mount", "minion", "minion", "ring", None),
-            ("pathfinder", "Ranger", "Pathfinder", "Gas Arrow", "attack", "full", "upgrade", "range"),
-            ("lich", "Witch", "Lich", "Essence Drain", "spell", "player", "focus", "quality"),
-        ):
-            with self.subTest(build=fixture):
-                profile = STORM | {"character": {"class": base, "ascendancy": asc},
-                                   "skill": skill, "delivery": [delivery], "damage": ["chaos"],
-                                   "metric": metric, "protected_skills": [],
-                                   "mana": DEADEYE["mana"] if issue else None}
-                swaps = self.compare(FIXTURES / f"{fixture}.pob", profile, item, stage="maps")
-                for swap in swaps:
-                    verdict = swap["judgement"]
-                    if issue:
-                        self.assertEqual((verdict["grade"], verdict["reason_id"]), ("review", issue))
-                    else:
-                        self.assertEqual(verdict["metric_key"], "MinionCombinedDPS")
-                        damage = next(f for f in verdict["facts"] if f["id"] == "damage")
-                        self.assertAlmostEqual(damage["before"], 179.07, places=2)
-                        self.assertEqual(damage["before"], damage["after"])
+        self.check_metric("rhoa", "Ranger", "Deadeye", "Rhoa Mount", "minion", "minion", "ring", None)
+
+    def test_pathfinder_uncertain_rotation(self):
+        self.check_metric("pathfinder", "Ranger", "Pathfinder", "Gas Arrow", "attack", "full", "upgrade", "range")
+
+    def test_lich_uncertain_quality(self):
+        self.check_metric("lich", "Witch", "Lich", "Essence Drain", "spell", "player", "focus", "quality")
+
+    def check_metric(self, fixture, base, asc, skill, delivery, metric, item, issue):
+        with self.subTest(build=fixture):
+            profile = STORM | {"character": {"class": base, "ascendancy": asc},
+                               "skill": skill, "delivery": [delivery], "damage": ["chaos"],
+                               "metric": metric, "protected_skills": [],
+                               "mana": DEADEYE["mana"] if issue else None}
+            swaps = self.compare(FIXTURES / f"{fixture}.pob", profile, item, stage="maps")
+            for swap in swaps:
+                verdict = swap["judgement"]
+                if issue:
+                    self.assertEqual((verdict["grade"], verdict["reason_id"]), ("review", issue))
+                else:
+                    self.assertEqual(verdict["metric_key"], "MinionCombinedDPS")
+                    damage = next(f for f in verdict["facts"] if f["id"] == "damage")
+                    self.assertAlmostEqual(damage["before"], 179.07, places=2)
+                    self.assertEqual(damage["before"], damage["after"])
 
     def test_conflicting_live_level_and_new_dexterity_deficit(self):
-        for swap in self.compare(SAVE, STORM, "ring", level=60):
-            self.assertEqual(swap["verdict"], "unusable")
-            self.assertEqual(swap["judgement"]["grade"], "review")
         with tempfile.TemporaryDirectory() as folder:
             build = Path(folder) / "dex.xml"
             build.write_bytes(SAVE.read_bytes().replace(b"+12 to Strength", b"+21 to Dexterity"))
             swap, = self.compare(build, STORM)
             self.assertEqual(swap["judgement"]["grade"], "unusable")
             self.assertIn("Freezing Mark", str(swap["judgement"]["facts"]))
+        for swap in self.compare(SAVE, STORM, "ring", level=60):
+            self.assertEqual(swap["verdict"], "unusable")
+            self.assertEqual(swap["judgement"]["grade"], "review")
 
     def test_both_deadeye_ring_caps(self):
         swaps = self.compare(FIXTURES / "deadeye.xml", DEADEYE, "ring")
@@ -152,3 +157,7 @@ class HybridComparison(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Save changed"):
                 copy.compare(save, run)
             run.assert_not_called()
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

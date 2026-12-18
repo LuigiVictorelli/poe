@@ -195,7 +195,17 @@ class Overlay:
         self.quitting = False
         self.can_ask = False
 
-    def run(self, *, listen=False, monitor=None, replay=None):
+    def run(self, *, listen=False, monitor=None, replay=None, warm=True):
+        try:
+            if warm:
+                self.workers.warm_compare(None if self.live else self.build)
+            self._start_window(listen, monitor, replay)
+        finally:
+            self.close()
+        if self.failure:
+            raise self.failure
+
+    def _start_window(self, listen, monitor, replay):
         def dispatch(command, data):
             self.events.put((command, data))
 
@@ -240,13 +250,7 @@ class Overlay:
         self.window.expose(dispatch)
         self.window.events.before_show += attach
         self.window.events.closing += closing
-        try:
-            self.workers.warm_compare()
-            webview.start(replay, gui="edgechromium", icon=str(ASSETS / "icon.ico"))
-        finally:
-            self.close()
-        if self.failure:
-            raise self.failure
+        webview.start(replay, gui="edgechromium", icon=str(ASSETS / "icon.ico"))
 
     def navigation(self, sender, args):
         if self.window.events.loaded.is_set() or not str(args.Uri).startswith("data:text/html;"):

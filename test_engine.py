@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import parallel_unittest
 import pob
 
 
@@ -66,3 +67,7 @@ class SharedEngine(unittest.TestCase):
             self.assertFalse(worktree.exists())
             self.assertEqual(before, [path.read_bytes() for path in files])
             check_cli(repo)
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

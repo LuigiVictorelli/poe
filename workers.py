@@ -20,6 +20,13 @@ kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
 kernel.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
 
 
+def compare_argv(command):
+    for index, arg in enumerate(command):
+        if Path(arg).name == "compare.py":
+            return [str(value) for value in command[index + 1:]]
+    raise ValueError("Expected a compare.py command.")
+
+
 def _exchange(child, request):
     child.stdin.write(request)
     child.stdin.flush()
@@ -45,7 +52,7 @@ class CompareWorker:
     def __exit__(self, *exc):
         self.close()
 
-    def _start(self, **options):
+    def _start(self, *, preload=None, **options):
         if self.closed:
             raise OSError("Gear Check closed")
         inherited = {**os.environ, "PYTHONUTF8": "1"}
@@ -59,6 +66,8 @@ class CompareWorker:
                 return self.process
             self._stop()
         command = [sys.executable, "-B", Path(__file__).with_name("compare.py"), "--worker"]
+        if preload is not None:
+            command.extend(["--preload", preload])
         child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW, env=env, **options)
         if self.job and not kernel.AssignProcessToJobObject(self.job, child._handle):
@@ -69,10 +78,10 @@ class CompareWorker:
         self.process, self.settings = child, settings
         return child
 
-    def warm(self):
+    def warm(self, preload=None):
         with self.lock:
             if self.process is None or self.process.poll() is not None:
-                self._start()
+                self._start(preload=preload)
 
     def _stop(self, *, graceful=False):
         child, self.process = self.process, None
@@ -96,10 +105,7 @@ class CompareWorker:
 
     def run(self, command, *, timeout, input=None, **options) -> subprocess.CompletedProcess:
         deadline = monotonic() + timeout
-        script = next((i for i, arg in enumerate(command) if Path(arg).name == "compare.py"), None)
-        if script is None:
-            raise ValueError("Expected a compare.py command.")
-        argv = [str(arg) for arg in command[script + 1:]]
+        argv = compare_argv(command)
         stdin = base64.b64encode(input).decode() if input is not None else None
         request = json.dumps(dict(argv=argv, stdin=stdin)).encode() + b"\n"
         if not self.request.acquire(timeout=max(0, deadline - monotonic())):
@@ -130,8 +136,8 @@ class Workers:
             raise c.WinError(c.get_last_error())
         self._compare = CompareWorker(self.job)
 
-    def warm_compare(self):
-        self._compare.warm()
+    def warm_compare(self, preload=None):
+        self._compare.warm(preload)
 
     def compare(self, command, *, timeout, input=None, **options):
         return self._compare.run(command, timeout=timeout, input=input, **options)

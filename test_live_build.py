@@ -5,11 +5,12 @@ from pathlib import Path
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+import parallel_unittest
 from chat import compare_item
 from compare import read_build
 from live import sync
 from live_build import import_character
-from suite_runtime import shared_worker
+from suite_runtime import shared_cli_run
 
 
 def character():
@@ -46,7 +47,7 @@ class LiveBuildTest(unittest.TestCase):
         xml = ET.fromstring(read_build(self.build))
         self.assertEqual(xml.find("Build").get("level"), "43")
         self.assertIn("4739", xml.find("Tree/Spec").get("nodes").split(","))
-        result = compare_item(self.build, Path("fixtures/belt.txt").read_text(), run=shared_worker().run)
+        result = compare_item(self.build, Path("fixtures/belt.txt").read_text(), run=shared_cli_run)
         self.assertEqual(result["ascendancy"], "Stormweaver")
         self.assertEqual(result["skill"], "Ember Fusillade")
         swap, = result["comparisons"]
@@ -62,3 +63,7 @@ class LiveBuildTest(unittest.TestCase):
             import_character(data, self.build)
         self.assertEqual(self.build.read_bytes(), b"old")
         self.assertEqual(list(self.build.parent.iterdir()), [self.build])
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

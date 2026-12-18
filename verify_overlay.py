@@ -53,7 +53,7 @@ def freeze_imports():
     atexit.register(gc.unfreeze)  # Python.NET registers unload later, so it runs first.
 
 
-def drive(app, monitor, journey, *, listen=False):
+def drive(app, monitor, journey, *, listen=False, warm=True):
     result = Future()
 
     def replay():
@@ -71,7 +71,7 @@ def drive(app, monitor, journey, *, listen=False):
         finally:
             app.quit()
 
-    app.run(replay=replay, monitor=monitor, listen=listen)
+    app.run(replay=replay, monitor=monitor, listen=listen, warm=warm)
     return result.result()
 
 

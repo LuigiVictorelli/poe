@@ -384,8 +384,14 @@ def run_cli(argv, stdin_bytes=None, *, engine=None) -> tuple[int, bytes, bytes]:
     return code, out.buffer.getvalue(), err.buffer.getvalue()
 
 
-def worker():
+def worker(preload=None):
     with Engine() as engine:
+        if preload is not None:
+            try:
+                engine.run(read_build(preload), "")
+            except (OSError, ValueError, RuntimeError, ET.ParseError):
+                # Requests re-read the save and report any errors through the CLI.
+                pass
         for line in sys.stdin.buffer:
             request = json.loads(line)
             stdin = base64.b64decode(request.get("stdin") or "")
@@ -399,6 +405,8 @@ def worker():
 def main():
     if sys.argv[1:] == ["--worker"]:
         return worker()
+    if len(sys.argv) == 4 and sys.argv[1:3] == ["--worker", "--preload"]:
+        return worker(Path(sys.argv[3]))
     code, out, err = run_cli(sys.argv[1:])
     sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(err)

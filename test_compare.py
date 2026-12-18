@@ -9,6 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 import zlib
 
+import parallel_unittest
 from compare import rank, read_build, read_item, verdict
 from suite_runtime import shared_engine as engine, shared_worker
 from workers import CompareWorker
@@ -145,12 +146,17 @@ class TooltipParity(unittest.TestCase):
         self.assertEqual(verdict(after, before, "Stormweaver")[0], "upgrade")
 
     def test_bows(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = {
+                "upgrade": pool.submit(compare, "upgrade.txt", pipe=True),
+                "downgrade": pool.submit(compare, "downgrade.txt"),
+            }
         for name, hit, total, percent in [
             ("upgrade", "+23,786.9", "+23,111.7", "+50.3%"),
             ("downgrade", "-22,839.9", "-23,515.1", "-51.2%"),
         ]:
             with self.subTest(name=name):
-                data = compare(name + ".txt", pipe=name == "upgrade")
+                data = runs[name].result()
                 self.assertEqual(data["ascendancy"], "Deadeye")
                 self.assertEqual(data["profile"], "generic")
                 self.assertEqual(data["skill"], "Ice Shot")
@@ -377,6 +383,10 @@ class BuildTradeoffs(unittest.TestCase):
         self.assertEqual(decision, "downgrade")
         self.assertIn("Cold", reason)
         self.assertIn("Fire", reason)
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)
 
 
 if __name__ == "__main__":
