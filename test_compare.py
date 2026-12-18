@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 import parallel_unittest
-from compare import rank, read_build, read_item, verdict
+from compare import _check_lua, rank, read_build, read_item, verdict
 from suite_runtime import shared_engine as engine, shared_worker
 from workers import CompareWorker
 
@@ -118,6 +118,28 @@ class WorkerTests(unittest.TestCase):
 
 
 class TooltipParity(unittest.TestCase):
+    def test_unique_item_lookup(self):
+        xml = read_build(STORMWEAVER)
+        for title, expected in [("Goldrim", "Goldrim"), ("Unknown Helmet", None)]:
+            with self.subTest(title=title):
+                item = engine().run(xml, f"Rarity: Unique\n{title}\nFelt Cap")["item_info"]
+                self.assertEqual(item["unique"], expected)
+                self.assertEqual(item["required_level"], 10)
+
+    def test_corrupt_first_build_recovers(self):
+        belt = read_item(ROOT / "fixtures/belt.txt")
+        engine.cache_clear()
+        fresh = engine()
+        with self.assertRaises(RuntimeError):
+            fresh.run("<PathOfBuilding2><Build", belt)
+        lua, state = fresh._lua, fresh._state
+        _check_lua(lua, state, lua.luaL_loadstring(state, b'assert(collectgarbage("isrunning"))'))
+        _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+        data = fresh.compare(read_build(STORMWEAVER), belt)
+        self.assertEqual(data["skill"], "Ember Fusillade")
+        swap, = data["comparisons"]
+        self.assertEqual((swap["verdict"], swap["after"]["Life"]), ("upgrade", 580))
+
     def test_stormweaver_belt(self):
         data = compare("belt.txt", STORMWEAVER)
         self.assertEqual(data["ascendancy"], "Stormweaver")

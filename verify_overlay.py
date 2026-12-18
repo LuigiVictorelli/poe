@@ -6,12 +6,13 @@ from concurrent.futures import Future
 import ctypes as c
 from ctypes import wintypes as w
 import gc
+import io
 import json
 from pathlib import Path
 from threading import Event
 import time
 
-from PIL import ImageGrab, ImageOps
+from PIL import Image, ImageOps
 
 from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
@@ -149,6 +150,21 @@ def drag(app, dx, dy, *, x=190, y=28, held=None):
     mouse(app, "mouseReleased", x * zoom, y * zoom)
 
 
+def grab_panel(rect):
+    from System.Drawing import Bitmap, Graphics
+    from System.Drawing.Imaging import ImageFormat
+    from System.IO import MemoryStream
+
+    left, top, right, bottom = rect
+    with Bitmap(right - left, bottom - top) as bitmap, MemoryStream() as stream:
+        with Graphics.FromImage(bitmap) as graphics:
+            graphics.CopyFromScreen(left, top, 0, 0, bitmap.Size)
+        bitmap.Save(stream, ImageFormat.Bmp)
+        image = Image.open(io.BytesIO(stream.ToArray()))
+        image.load()
+        return image
+
+
 def screenshot(app, path):
     wait_promise(app, """Promise.allSettled(document.getAnimations().map(a => a.finished))
         .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))""")
@@ -157,12 +173,12 @@ def screenshot(app, path):
         until = time.monotonic() + 3
         while True:
             rect = window_rect(app.hook.panel)
-            monitor.check(path.name, app.hook.panel)
+            monitor.check(path.name, app.hook.panel, rect)
             assert user.IsWindowVisible(app.panel.hwnd)
             style = user.GetWindowLongW(app.panel.hwnd, -20)
             assert style & 8, "Panel is not topmost"
             assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
-            image = ImageGrab.grab(bbox=rect, all_screens=True)
+            image = grab_panel(rect)
             # The rounded window border alone can contain hundreds of desktop colors.
             painted = (image.size == app.panel.bounds[2:]
                        and ImageOps.crop(image, border=8).getcolors(150) is None)
@@ -170,7 +186,7 @@ def screenshot(app, path):
                 break
             time.sleep(.02)
     assert image.size == app.panel.bounds[2:]
-    image.save(path)
+    image.save(path, compress_level=1)
     assert len(image.getcolors(1000000)) > 150, "Blank WebView2 capture"
     assert painted, "Blank WebView2 interior"
 

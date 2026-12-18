@@ -26,11 +26,10 @@ _WORKLOADS = (
         {"test_bows"},  # Overlap the piped CLI with loading Deadeye.
         {"test_incompatible_weapon", "test_body_armour", "test_ring_occupancy_and_indirect_offhand_loss",
          "test_active_weapon_lock_beats_bow_damage", "test_both_deadeye_ring_caps"},
-        {"test_ring_slots_with_build_code"},  # The export can have different line endings.
+        {"test_ring_slots_with_build_code"},
         {"test_current_tree_focus", "test_alternate_skill_cannot_change_weapon_set", "test_closed_advanced_items",
          "test_lich_uncertain_quality"},
-        {"test_cannot_use_strength_from_either_item_in_replaced_slot", "test_worsened_skill_and_support_shortfalls",
-         "test_disabled_gem_penalty_and_unascended_identity", "test_weapon_sets_keep_their_slot_ids_separate_from_the_display_label"},
+        {"test_disabled_gem_penalty_and_unascended_identity", "test_weapon_sets_keep_their_slot_ids_separate_from_the_display_label"},
     ),
     ({"test_live_build"}, {"test_compare.WorkerTests"}),
     (
@@ -38,19 +37,24 @@ _WORKLOADS = (
          "test_pathfinder_uncertain_rotation"},
         {"test_minion", "test_rhoa_aliases_and_minion_metric", "test_alternate_effect_in_a_group_and_ambiguous_gem_alias",
          "test_minion_metric_and_uncertain_rotation_or_quality"},
-        {"test_class_and_allocated_passive_restrictions_preserve_legacy_requirements"},
     ),
     (
         {"*"},  # Saved Stormweaver, then variants.
         {"test_level_attributes_and_existing_deficits_are_distinct", "test_conflicting_live_level_and_new_dexterity_deficit"},
         {"test_alternate_skill_drives_activation_and_swap_until_removed"},
-        {"test_stormweaver_belt", "test_saved_and_reduced_regen_with_no_model"},
+        {"test_saved_and_reduced_regen_with_no_model"},
         {"test_selected_skill_granted_by_outgoing_staff", "test_item_grant_removed_even_if_pob_retains_the_saved_group"},
-        {"test_only_one_ring_breaks_a_gem", "test_unfurled_finger_exposes_an_empty_third_ring"},
     ),
     (
         {"test_tray_quit_exits_mainloop_cleanly"},  # Hidden window with its own mutex.
         {"test_timeout_during_write_and_unexpected_exit_are_recoverable"},
+    ),
+    (
+        {"test_corrupt_first_build_recovers"},
+        {"test_stormweaver_belt"},
+        {"test_class_and_allocated_passive_restrictions_preserve_legacy_requirements"},
+        {"test_cannot_use_strength_from_either_item_in_replaced_slot", "test_worsened_skill_and_support_shortfalls",
+         "test_only_one_ring_breaks_a_gem", "test_unfurled_finger_exposes_an_empty_third_ring"},
     ),
 )
 _ORDER = {key: (bucket, rank) for bucket, workload in enumerate(_WORKLOADS)

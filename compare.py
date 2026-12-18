@@ -123,10 +123,13 @@ def _call_comparison(lua, state, *args):
     return json.loads(lua.lua_tolstring(state, -1, None))
 
 
-def run_pob(xml, item, *, script=ROOT / "compare.lua"):
+def run_pob(xml, item, *, script=ROOT / "compare.lua", bootstrap=None):
     engine = engine_path()
     with chdir(engine / "src"), ExitStack() as stack:
-        lua, state = _load_script(stack, engine / "runtime", script)
+        lua, state = _load_script(stack, engine / "runtime", bootstrap or script)
+        if bootstrap:
+            _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+            _check_lua(lua, state, lua.luaL_loadstring(state, script.read_bytes()))
         return _call_comparison(lua, state, xml, item)
 
 
@@ -179,6 +182,7 @@ class Engine:
                 lua.lua_settop(state, 1)
 
     def run(self, xml, item, *, skill=None):
+        xml = xml.replace("\r\n", "\n").strip()
         if skill is None:
             return self._run(xml, item)
         # Resolving the name against the saved build must not reset an active override.

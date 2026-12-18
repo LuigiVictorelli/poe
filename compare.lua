@@ -6,8 +6,130 @@ io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0)
 -- Cold builds spend more time compiling traces than executing them.
 if jit then jit.off() end
 collectgarbage("stop")
-dofile("HeadlessWrapper.lua")
-collectgarbage("restart")
+dofile("_SimpleGraphic.def.lua")
+function GetVirtualScreenSize()
+    return 1920, 1080
+end
+
+__callbackTable__ = {}
+function runCallback(name, ...)
+    if __callbackTable__[name] then
+        return __callbackTable__[name](...)
+    elseif __mainObject__ and __mainObject__[name] then
+        return __mainObject__[name](__mainObject__, ...)
+    end
+end
+
+local originalRequire = require
+function require(name)
+    if name ~= "lcurl.safe" then
+        return originalRequire(name)
+    end
+end
+
+dofile("Launch.lua")
+__mainObject__.continuousIntegrationMode = os.getenv("CI")
+
+local loadModule = LoadModule
+function LoadModule(name, ...)
+    if name ~= "Modules/ModTools" then
+        return loadModule(name, ...)
+    end
+    local module = loadModule(name, ...)
+    local formatFlags, cache = modLib.formatFlags, {}
+    function modLib.formatFlags(flags, src)
+        if flags == 0 then
+            return "-"
+        end
+        local names = cache[src]
+        if not names then
+            names = {}
+            cache[src] = names
+        end
+        names[flags] = names[flags] or formatFlags(flags, src)
+        return names[flags]
+    end
+    return module
+end
+runCallback("OnInit")
+LoadModule = loadModule
+assert(not __mainObject__.promptMsg, __mainObject__.promptMsg)
+
+local mainObj = __mainObject__.main
+mainObj.onFrameFuncs["LoadItems"] = nil
+mainObj.uniqueDB.loading = nil
+mainObj.rareDB.loading = nil
+
+local function indexUniques()
+    local byTitle = {}
+    for _, typeList in pairs(data.uniques) do
+        for _, raw in pairs(typeList) do
+            for line in sanitiseText(raw):gmatch("%s*([^\n]*%S)") do
+                local title = escapeGGGString(line)
+                if not title:match("^Item Class:") and not title:match("^Rarity:") and title ~= "--------" then
+                    byTitle[title] = byTitle[title] or {}
+                    table.insert(byTitle[title], raw)
+                    break
+                end
+            end
+        end
+    end
+    return byTitle
+end
+
+local function loadUniques(list, raws)
+    for _, raw in ipairs(raws) do
+        local item = new("Item"):Item(raw, "UNIQUE", true)
+        if item.base then
+            itemLib.addRuneforgingBaseVariants(item)
+            rawset(list, item.name, item)
+        end
+    end
+end
+
+local uniqueRawByTitle, loadingTitle = nil, {}
+setmetatable(mainObj.uniqueDB.list, {
+    __index = function(list, name)
+        if type(name) ~= "string" then
+            return
+        end
+        local pos = name:find(", ", 1, true)
+        while pos do
+            local title = name:sub(1, pos - 1)
+            uniqueRawByTitle = uniqueRawByTitle or indexUniques()
+            local raws = uniqueRawByTitle[title]
+            if raws and not loadingTitle[title] then
+                loadingTitle[title] = true
+                local ok, err = pcall(loadUniques, list, raws)
+                loadingTitle[title] = nil
+                if not ok then
+                    error(err, 0)
+                end
+                uniqueRawByTitle[title] = nil
+                local item = rawget(list, name)
+                if item then
+                    return item
+                end
+            end
+            pos = name:find(", ", pos + 2, true)
+        end
+    end,
+})
+
+build = mainObj.modes["BUILD"]
+function newBuild()
+    if GlobalCache and GlobalCache.cachedData then
+        wipeGlobalCache()
+    end
+    mainObj:SetMode("BUILD", false, "Help, I'm stuck in Path of Building!")
+    runCallback("OnFrame")
+end
+
+function loadBuildFromXML(xmlText, name)
+    mainObj:SetMode("BUILD", false, name or "", xmlText)
+    runCallback("OnFrame")
+end
+
 local json = require("dkjson")
 
 local statKeys = {
@@ -394,16 +516,26 @@ local function selectSkill(groupIndex, effectId)
     error("PoB2 could not select that skill in the active weapon set.", 0)
 end
 
+local function loadComparison(xml)
+    if GlobalCache and GlobalCache.cachedData then
+        wipeGlobalCache()
+    end
+    loadBuildFromXML(xml, "Comparison")
+    runCallback("OnFrame")
+end
+
 local loadedXml, defaultGroup, defaultSkills, activeGroup, activeEffect
 local function compare(xml, raw, groupIndex, effectId)
     __mainObject__.promptMsg = nil
     if xml ~= loadedXml then
-        if GlobalCache and GlobalCache.cachedData then
-            wipeGlobalCache()
-        end
         loadedXml = nil
-        loadBuildFromXML(xml, "Comparison")
-        runCallback("OnFrame")
+        local ok, err = pcall(loadComparison, xml)
+        if not collectgarbage("isrunning") then
+            collectgarbage("restart")
+        end
+        if not ok then
+            error(err, 0)
+        end
         if __mainObject__.promptMsg then
             error(StripEscapes(__mainObject__.promptMsg), 0)
         end

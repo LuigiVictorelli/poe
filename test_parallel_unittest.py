@@ -172,12 +172,14 @@ class ParallelTests(unittest.TestCase):
         switch = "test_compare.WorkerTests.test_switches_groups_and_effects_then_restores_the_saved_selection"
         timeout = "test_compare.WorkerTests.test_timeout_during_write_and_unexpected_exit_are_recoverable"
         live = "test_live_build.LiveBuildTest.test_stock_import_and_comparison"
-        names = [armour, bows, piped, switch, timeout, live,
+        recovery = "test_compare.TooltipParity.test_corrupt_first_build_recovers"
+        belt = "test_compare.TooltipParity.test_stormweaver_belt"
+        names = [armour, bows, piped, switch, timeout, live, recovery, belt,
                  "test_desktop.DesktopTest.test_drag_follows_game_and_survives_restart",
                  "test_engine.SharedEngine.test_worktree_removal_preserves_engine",
                  "test_compare.TooltipParity.test_invalid_inputs",
                  "test_compare.TooltipParity.test_full_dps",
-                 "test_compare.TooltipParity.test_stormweaver_belt"]
+                 "test_compare.TooltipParity.test_unique_item_lookup"]
         for cpus in (4, 12):
             with self.subTest(cpus=cpus), patch("os.cpu_count", return_value=cpus):
                 groups = parallel_unittest._buckets(names)
@@ -192,6 +194,8 @@ class ParallelTests(unittest.TestCase):
                 self.assertLess(warm.index(live), warm.index(piped))
                 self.assertIn(switch, warm)
                 self.assertNotIn(timeout, warm)
+                recovered = next(group for group in groups if recovery in group)
+                self.assertLess(recovered.index(recovery), recovered.index(belt))
 
     def test_worker_never_registers_more_workers(self):
         with patch.dict(os.environ, POE_PARALLEL_WORKER="1"):
