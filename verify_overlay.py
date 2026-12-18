@@ -81,7 +81,7 @@ def wait(predicate, label, timeout=65):
     while time.monotonic() < until:
         if predicate():
             return
-        time.sleep(.01)
+        time.sleep(.005)
     raise RuntimeError("Timed out waiting for " + label)
 
 

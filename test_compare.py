@@ -126,6 +126,21 @@ class TooltipParity(unittest.TestCase):
                 self.assertEqual(item["unique"], expected)
                 self.assertEqual(item["required_level"], 10)
 
+    def test_character_rune_mods_load_lazily(self):
+        eng = engine()
+        eng.run(read_build(STORMWEAVER), "")
+        lua, state = eng._lua, eng._state
+        script = (
+            b'local slot = build.itemsTab.runeSlots["Helmet Rune #1"]\n'
+            b'local found\n'
+            b'for _, rune in ipairs(slot.list) do\n'
+            b'    if rune.name == "Desert Rune" then found = rune; break end\n'
+            b'end\n'
+            b'assert(found and #found.mods > 0 and found.mods[1].source == "Rune:Desert Rune")\n'
+        )
+        _check_lua(lua, state, lua.luaL_loadstring(state, script))
+        _check_lua(lua, state, lua.lua_pcall(state, 0, 0, 0))
+
     def test_corrupt_first_build_recovers(self):
         belt = read_item(ROOT / "fixtures/belt.txt")
         fresh = fresh_engine()

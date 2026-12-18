@@ -214,7 +214,7 @@ class Overlay:
             user.SetThreadDpiAwarenessContext(-4)
             native = self.window.native
             self.timer = Timer()
-            self.timer.Interval = 30
+            self.timer.Interval = 16
             self.timer.Tick += self.update
             try:
                 if webview.renderer != "edgechromium":

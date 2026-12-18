@@ -27,28 +27,87 @@ dofile("Launch.lua")
 __mainObject__.continuousIntegrationMode = os.getenv("CI")
 
 local loadModule = LoadModule
+local deferredUniqueModules = {}
+local lazyRuneModsMT = {
+    __index = function(rune, key)
+        if key ~= "mods" then
+            return nil
+        end
+        local mods = {}
+        for _, modLine in ipairs(rune.modLines or {}) do
+            if not modLine.bonded then
+                local modList = modLib.parseMod(modLine.line)
+                for _, mod in ipairs(modList or {}) do
+                    table.insert(mods, modLib.setSource(mod, "Rune:" .. rune.name))
+                end
+            end
+        end
+        rawset(rune, "mods", mods)
+        return mods
+    end,
+}
+
 function LoadModule(name, ...)
-    if name ~= "Modules/ModTools" then
-        return loadModule(name, ...)
+    if name == "Data/Rares" then
+        return {}
     end
-    local module = loadModule(name, ...)
-    local formatFlags, cache = modLib.formatFlags, {}
-    function modLib.formatFlags(flags, src)
-        if flags == 0 then
-            return "-"
-        end
-        local names = cache[src]
-        if not names then
-            names = {}
-            cache[src] = names
-        end
-        names[flags] = names[flags] or formatFlags(flags, src)
-        return names[flags]
+    if name:sub(1, 13) == "Data/Uniques/" then
+        table.insert(deferredUniqueModules, name)
+        return {}
     end
-    return module
+    if name == "Modules/ModTools" then
+        local module = loadModule(name, ...)
+        local formatFlags, cache = modLib.formatFlags, {}
+        function modLib.formatFlags(flags, src)
+            if flags == 0 then
+                return "-"
+            end
+            local names = cache[src]
+            if not names then
+                names = {}
+                cache[src] = names
+            end
+            names[flags] = names[flags] or formatFlags(flags, src)
+            return names[flags]
+        end
+        return module
+    end
+    if name == "Classes/ItemsTab" then
+        local parseMod = modLib.parseMod
+        modLib.parseMod = function() end
+        local ok, r1, r2 = pcall(loadModule, name, ...)
+        modLib.parseMod = parseMod
+        if not ok then
+            error(r1, 0)
+        end
+        local itemsTabClass = common and common.classes and common.classes.ItemsTab
+        if itemsTabClass and itemsTabClass.ItemsTab then
+            local initItemsTab = itemsTabClass.ItemsTab
+            function itemsTabClass:ItemsTab(...)
+                local result = initItemsTab(self, ...)
+                for _, slot in pairs(self.runeSlots or {}) do
+                    for _, rune in ipairs(slot.list or {}) do
+                        if rune.name ~= "None" and not getmetatable(rune) then
+                            rune.mods = nil
+                            setmetatable(rune, lazyRuneModsMT)
+                        end
+                    end
+                end
+                return result
+            end
+        end
+        return r1, r2
+    end
+    if name == "Classes/PassiveTreeView" then
+        local r1, r2 = loadModule(name, ...)
+        if common and common.classes and common.classes.PassiveTreeView then
+            common.classes.PassiveTreeView.Draw = function() end
+        end
+        return r1, r2
+    end
+    return loadModule(name, ...)
 end
 runCallback("OnInit")
-LoadModule = loadModule
 assert(not __mainObject__.promptMsg, __mainObject__.promptMsg)
 
 local mainObj = __mainObject__.main
@@ -57,6 +116,13 @@ mainObj.uniqueDB.loading = nil
 mainObj.rareDB.loading = nil
 
 local function indexUniques()
+    for _, moduleName in ipairs(deferredUniqueModules) do
+        local loaded = loadModule(moduleName)
+        if type(loaded) == "table" then
+            data.uniques[moduleName] = loaded
+        end
+    end
+    deferredUniqueModules = {}
     local byTitle = {}
     for _, typeList in pairs(data.uniques) do
         for _, raw in pairs(typeList) do
