@@ -20,7 +20,7 @@ import webview
 from build_controls import BuildControls
 from chat import ask_codex
 from compare import RESISTS, ROWS, available, read_build
-from hotkey import CopyHook, Windows, user
+from hotkey import CopyHook, HookProc, Windows, kernel, user
 from illustrations import Illustrations
 from live import LiveGear, build_path, parse_source
 from tray import tray
@@ -34,6 +34,8 @@ GWL_EXSTYLE = -20
 WM_CLOSE = 0x0010
 WS_EX_TOOLWINDOW = 0x80
 WS_EX_NOACTIVATE = 0x08000000
+WH_CBT = 5
+HCBT_ACTIVATE = 5
 SWP_NOACTIVATE = 0x10
 SWP_SHOWWINDOW = 0x40
 HWND_TOPMOST = w.HWND(-1)
@@ -88,16 +90,35 @@ class Panel:
         self.offset = read_offset(position_path) if position_path else None
         self.drag_offset = None
         self.native = native
+        self.activating_input = False
         hook.panel = native.Handle.ToInt64()
         self.hwnd = w.HWND(hook.panel)
         style = user.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
         if not user.SetWindowLongW(self.hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW):
             raise OSError("Cannot set non-activating panel style")
 
+    def guard_activation(self, listeners):
+        # WinForms Show can activate the form even after SetWindowPos(SWP_NOACTIVATE).
+        @HookProc
+        def guard(code, hwnd, data):
+            if code == HCBT_ACTIVATE and hwnd == self.hwnd.value and not self.activating_input:
+                return 1
+            return user.CallNextHookEx(None, code, hwnd, data)
+
+        handle = user.SetWindowsHookExW(WH_CBT, guard, None, kernel.GetCurrentThreadId())
+        if not handle:
+            raise c.WinError(c.get_last_error())
+        self.activation_guard = guard
+        listeners.callback(user.UnhookWindowsHookEx, handle)
+
     def focus_input(self):
         if self.bounds and self.hook.windows.client(self.hook.panel):
-            user.SetForegroundWindow(self.hwnd)
-            self.native.webview.Focus()
+            self.activating_input = True
+            try:
+                user.SetForegroundWindow(self.hwnd)
+                self.native.webview.Focus()
+            finally:
+                self.activating_input = False
 
     def sync(self, copied, drag_origin=None):
         if self.hook.toggle:
@@ -188,6 +209,7 @@ class Overlay:
                 if webview.renderer != "edgechromium":
                     raise OSError("Install Microsoft Edge WebView2 Runtime to use Gear Check.")
                 self.panel = Panel(native, self.hook, self.position_path)
+                self.panel.guard_activation(self.listeners)
                 native.webview.AllowExternalDrop = False
                 native.webview.NavigationStarting += self.navigation
                 if monitor:
