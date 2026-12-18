@@ -144,9 +144,11 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual(result.testsRun, 1)
 
     def test_screen_tests_stay_together_and_every_id_runs_once(self):
-        screen = ["test_desktop.DesktopTest.test_drag_follows_game_and_survives_restart",
-                  "test_desktop.DesktopTest.test_tray_quit_exits_mainloop_cleanly"]
-        names = screen + [
+        drag = "test_desktop.DesktopTest.test_drag_follows_game_and_survives_restart"
+        tray = "test_desktop.DesktopTest.test_tray_quit_exits_mainloop_cleanly"
+        visible = [drag, "test_desktop.DesktopTest.test_new_visible_journey"]
+        names = visible + [
+            tray,
             "test_engine.SharedEngine.test_worktree_removal_preserves_engine",
             "test_compare.TooltipParity.test_invalid_inputs",
             "test_compare.TooltipParity.test_bows",
@@ -158,8 +160,38 @@ class ParallelTests(unittest.TestCase):
             with self.subTest(cpus=cpus), patch("os.cpu_count", return_value=cpus):
                 groups = parallel_unittest._buckets(names)
                 self.assertLessEqual(len(groups), cpus)
-                self.assertIn(screen, groups)
+                screen = next(group for group in groups if drag in group)
+                self.assertEqual([name for name in screen if name.startswith("test_desktop.")], visible)
+                self.assertNotIn(tray, screen)
                 self.assertCountEqual([name for group in groups for name in group], names)
+
+    def test_keep_warm_builds_together_and_distribute_cold_starts(self):
+        bows = "test_compare.TooltipParity.test_bows"
+        armour = "test_compare.TooltipParity.test_body_armour"
+        piped = "test_compare.WorkerTests.test_piped_item_and_file_use_the_warmed_worker"
+        switch = "test_compare.WorkerTests.test_switches_groups_and_effects_then_restores_the_saved_selection"
+        timeout = "test_compare.WorkerTests.test_timeout_during_write_and_unexpected_exit_are_recoverable"
+        live = "test_live_build.LiveBuildTest.test_stock_import_and_comparison"
+        names = [armour, bows, piped, switch, timeout, live,
+                 "test_desktop.DesktopTest.test_drag_follows_game_and_survives_restart",
+                 "test_engine.SharedEngine.test_worktree_removal_preserves_engine",
+                 "test_compare.TooltipParity.test_invalid_inputs",
+                 "test_compare.TooltipParity.test_full_dps",
+                 "test_compare.TooltipParity.test_stormweaver_belt"]
+        for cpus in (4, 12):
+            with self.subTest(cpus=cpus), patch("os.cpu_count", return_value=cpus):
+                groups = parallel_unittest._buckets(names)
+                self.assertCountEqual([name for group in groups for name in group], names)
+                self.assertLessEqual(len(groups), cpus)
+                if cpus == 4:
+                    self.assertEqual(len(groups), cpus)
+                    self.assertTrue(all(len(group) >= 2 for group in groups))
+                deadeye = next(group for group in groups if bows in group)
+                self.assertLess(deadeye.index(bows), deadeye.index(armour))
+                warm = next(group for group in groups if piped in group)
+                self.assertLess(warm.index(live), warm.index(piped))
+                self.assertIn(switch, warm)
+                self.assertNotIn(timeout, warm)
 
     def test_worker_never_registers_more_workers(self):
         with patch.dict(os.environ, POE_PARALLEL_WORKER="1"):
@@ -182,3 +214,7 @@ class ParallelTests(unittest.TestCase):
         self.assertEqual(len(result.failures), 1)
         self.assertEqual(result.testsRun, 1)
         self.assertEqual(self.out.getvalue(), "")
+
+
+def load_tests(loader, standard_tests, pattern):
+    return parallel_unittest.wrap_module(__name__, standard_tests)

@@ -12,66 +12,67 @@ import unittest
 import weakref
 
 
-# PoB2 keeps only the most recently loaded XML in a Lua state.
-_BUILDS = (
-    {  # Deadeye
-        "test_incompatible_weapon", "test_body_armour", "test_ring_slots_with_build_code",
-        "test_ring_occupancy_and_indirect_offhand_loss", "test_active_weapon_lock_beats_bow_damage",
-        "test_both_deadeye_ring_caps",
-    },
-    {"test_full_dps", "test_full_dps_keeps_configured_count", "test_closed_pathfinder_bow",
-     "test_pathfinder_uncertain_rotation"},
-    {"test_minion", "test_rhoa_aliases_and_minion_metric", "test_alternate_effect_in_a_group_and_ambiguous_gem_alias",
-     "test_minion_metric_and_uncertain_rotation_or_quality"},
-    {"test_current_tree_focus", "test_alternate_skill_cannot_change_weapon_set", "test_closed_advanced_items",
-     "test_lich_uncertain_quality"},
+# Each row runs in a separate process. Within a row, keep cases that use
+# the same XML together because a Lua state retains only its last build.
+_WORKLOADS = (
+    ({"test_desktop"},),  # Visible journeys share the desktop.
+    ({"test_engine"},),
+    (
+        {"test_reinstall_with_spaces_and_accents", "test_missing_save_without_console_shows_a_dialog"},
+        {"test_invalid_inputs"},
+        {"test_parallel_unittest", "test_progression"},
+    ),
+    (
+        {"test_bows"},  # Overlap the piped CLI with loading Deadeye.
+        {"test_incompatible_weapon", "test_body_armour", "test_ring_occupancy_and_indirect_offhand_loss",
+         "test_active_weapon_lock_beats_bow_damage", "test_both_deadeye_ring_caps"},
+        {"test_ring_slots_with_build_code"},  # The export can have different line endings.
+        {"test_current_tree_focus", "test_alternate_skill_cannot_change_weapon_set", "test_closed_advanced_items",
+         "test_lich_uncertain_quality"},
+        {"test_cannot_use_strength_from_either_item_in_replaced_slot", "test_worsened_skill_and_support_shortfalls",
+         "test_disabled_gem_penalty_and_unascended_identity", "test_weapon_sets_keep_their_slot_ids_separate_from_the_display_label"},
+    ),
+    ({"test_live_build"}, {"test_compare.WorkerTests"}),
+    (
+        {"test_full_dps", "test_full_dps_keeps_configured_count", "test_closed_pathfinder_bow",
+         "test_pathfinder_uncertain_rotation"},
+        {"test_minion", "test_rhoa_aliases_and_minion_metric", "test_alternate_effect_in_a_group_and_ambiguous_gem_alias",
+         "test_minion_metric_and_uncertain_rotation_or_quality"},
+        {"test_class_and_allocated_passive_restrictions_preserve_legacy_requirements"},
+    ),
+    (
+        {"*"},  # Saved Stormweaver, then variants.
+        {"test_level_attributes_and_existing_deficits_are_distinct", "test_conflicting_live_level_and_new_dexterity_deficit"},
+        {"test_alternate_skill_drives_activation_and_swap_until_removed"},
+        {"test_stormweaver_belt", "test_saved_and_reduced_regen_with_no_model"},
+        {"test_selected_skill_granted_by_outgoing_staff", "test_item_grant_removed_even_if_pob_retains_the_saved_group"},
+        {"test_only_one_ring_breaks_a_gem", "test_unfurled_finger_exposes_an_empty_third_ring"},
+    ),
+    (
+        {"test_tray_quit_exits_mainloop_cleanly"},  # Hidden window with its own mutex.
+        {"test_timeout_during_write_and_unexpected_exit_are_recoverable"},
+    ),
 )
-_VARIANTS = (
-    {"test_level_attributes_and_existing_deficits_are_distinct", "test_conflicting_live_level_and_new_dexterity_deficit"},
-    {"test_stormweaver_belt", "test_saved_and_reduced_regen_with_no_model"},
-    {"test_alternate_skill_drives_activation_and_swap_until_removed",
-     "test_class_and_allocated_passive_restrictions_preserve_legacy_requirements"},
-    {"test_selected_skill_granted_by_outgoing_staff", "test_item_grant_removed_even_if_pob_retains_the_saved_group"},
-    {"test_cannot_use_strength_from_either_item_in_replaced_slot", "test_only_one_ring_breaks_a_gem",
-     "test_worsened_skill_and_support_shortfalls", "test_disabled_gem_penalty_and_unascended_identity",
-     "test_unfurled_finger_exposes_an_empty_third_ring", "test_weapon_sets_keep_their_slot_ids_separate_from_the_display_label"},
-)
+_ORDER = {key: (bucket, rank) for bucket, workload in enumerate(_WORKLOADS)
+          for rank, keys in enumerate(workload) for key in keys}
 
 
 def _order(name):
     case, _, method = name.rpartition(".")
-    if name.startswith("test_desktop."):
-        if method in {"test_reinstall_with_spaces_and_accents", "test_missing_save_without_console_shows_a_dialog"}:
-            return 2, 1
-        return 0, 0
-    if name.startswith("test_engine."):
-        return 1, 0
-    if name == "test_compare.TooltipParity.test_invalid_inputs":
-        return 2, 0
-    if name == "test_compare.TooltipParity.test_bows" or name.startswith("test_live_build."):
-        return 3, 0
-    if case == "test_compare.WorkerTests":
-        return 4, 0
-    for rank, methods in enumerate(_BUILDS):
-        if method in methods:
-            return 5, rank
-    for rank, methods in enumerate(_VARIANTS, 1):
-        if method in methods:
-            return 6, rank
-    return 6, 0
+    module, _, _ = case.partition(".")
+    return _ORDER.get(method) or _ORDER.get(case) or _ORDER.get(module) or _ORDER["*"]
 
 
 def _buckets(names):
-    groups = [[] for _ in range(7)]
+    groups = [[] for _ in _WORKLOADS]
     for (bucket, _), name in sorted((_order(name), name) for name in names):
         groups[bucket].append(name)
-    ui, *others = groups
-    others = [group for group in others if group]
-    # On smaller machines combine whole workloads, leaving WebView2 alone.
-    slots = max(1, (os.cpu_count() or 1) - bool(ui))
-    for index, group in enumerate(others[slots:]):
-        others[index % slots].extend(group)
-    return ([ui] if ui else []) + others[:slots]
+    groups = [group for group in groups if group]
+    # Fold whole workloads onto smaller machines without splitting warm builds.
+    slots = os.cpu_count() or 1
+    for index, group in enumerate(groups[slots:]):
+        groups[index % slots].extend(group)
+    return groups[:slots]
 
 
 class _Recorder(unittest.TestResult):

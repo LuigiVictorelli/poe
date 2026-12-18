@@ -10,7 +10,7 @@ from chat import compare_item
 from compare import read_build
 from live import sync
 from live_build import import_character
-from suite_runtime import shared_cli_run
+from suite_runtime import shared_worker
 
 
 def character():
@@ -43,11 +43,13 @@ class LiveBuildTest(unittest.TestCase):
         response = https.return_value.getresponse.return_value
         response.status = 200
         response.read.return_value = json.dumps({"character": character()}).encode()
+        worker = shared_worker()
+        worker.warm()
         self.assertEqual(sync("Example", False), {"level": 43})
         xml = ET.fromstring(read_build(self.build))
         self.assertEqual(xml.find("Build").get("level"), "43")
         self.assertIn("4739", xml.find("Tree/Spec").get("nodes").split(","))
-        result = compare_item(self.build, Path("fixtures/belt.txt").read_text(), run=shared_cli_run)
+        result = compare_item(self.build, Path("fixtures/belt.txt").read_text(), run=worker.run)
         self.assertEqual(result["ascendancy"], "Stormweaver")
         self.assertEqual(result["skill"], "Ember Fusillade")
         swap, = result["comparisons"]

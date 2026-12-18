@@ -3,7 +3,10 @@ package.cpath = "../runtime/?.dll"
 arg = {}
 print = function() end
 io.read = function() error("PoB2 requested input", 0) end
+if jit then jit.off() end
+collectgarbage("stop")
 dofile("HeadlessWrapper.lua")
+collectgarbage("restart")
 local json = require("dkjson")
 local body = ...
 local character = json.decode(body)

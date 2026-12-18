@@ -5,7 +5,9 @@ print = function() end
 io.read = function() error(__mainObject__.promptMsg or "PoB requested input", 0) end
 -- Cold builds spend more time compiling traces than executing them.
 if jit then jit.off() end
+collectgarbage("stop")
 dofile("HeadlessWrapper.lua")
+collectgarbage("restart")
 local json = require("dkjson")
 
 local statKeys = {
