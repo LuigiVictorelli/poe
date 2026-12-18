@@ -122,7 +122,7 @@ def position_shortcut_popups(x, y):
 
 
 def panel_bounds(client):
-    """Expected Reliquary frame sizes in pixels, independent of the live panel."""
+    """Expected Gear Check frame sizes in pixels, independent of the live panel."""
     x, y, width, height = client
     padding = 2 * min(16, width // 32, height // 32)
     for pw, ph in ((536, 726), (447, 605), (402, 545), (358, 484), (322, 436), (268, 363)):
@@ -134,25 +134,3 @@ def panel_bounds(client):
     left = x + min(26, (width - pw) // 2)
     top = y + min(76, (height - ph) // 2)
     return left, top, left + pw, top + ph
-
-
-def drag(app, dx, dy, *, x=268, y=64, held=None):
-    app.root.update()
-    x, y = app.px(x), app.px(y)
-    canvas = app.canvas
-    end_x = canvas.winfo_rootx() + x + dx
-    end_y = canvas.winfo_rooty() + y + dy
-    canvas.event_generate("<Motion>", x=x, y=y)
-    canvas.event_generate("<Button-1>", x=x, y=y)
-    canvas.event_generate("<B1-Motion>", x=x + dx, y=y + dy)
-    if held:
-        held()
-    else:
-        app.root.update()
-    canvas.event_generate("<ButtonRelease-1>", x=end_x - canvas.winfo_rootx(), y=end_y - canvas.winfo_rooty())
-
-
-def click_close(app):
-    app.root.update()
-    for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
-        app.canvas.event_generate(event, x=app.px(484), y=app.px(90))

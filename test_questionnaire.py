@@ -12,7 +12,6 @@ class QuestionnaireTest(unittest.TestCase):
         self.draft = q.Draft(self.active)
 
     def test_choices_match_v1(self):
-        self.assertEqual(len(q.PROMPTS), 8)
         fields = SCHEMA["properties"]
         for name, options in (("delivery", q.DELIVERY), ("damage", q.DAMAGE),
                               ("defences", q.LAYERS), ("craft", q.CRAFT)):
@@ -29,7 +28,6 @@ class QuestionnaireTest(unittest.TestCase):
 
     def test_setup_from_active_build(self):
         draft = self.draft
-        self.assertEqual(draft.step, 1)
         self.assertFalse(draft.dirty)
         self.assertEqual(draft.answers(1)["character"], FIRST["character"])
         self.assertEqual(draft.skill, FIRST["skill"])
@@ -60,7 +58,6 @@ class QuestionnaireTest(unittest.TestCase):
             before = deepcopy(original)
             for imported in (False, True):
                 draft = q.Draft(self.active, original, review=imported)
-                self.assertEqual(draft.step, 8 if imported else 1)
                 self.assertEqual(draft.dirty, imported)
                 profile = draft.profile()
                 self.assertEqual(profile, original)
@@ -70,6 +67,16 @@ class QuestionnaireTest(unittest.TestCase):
                 draft.change("crafting", False)
                 self.assertEqual(original, before)
                 self.assertEqual(profile, before)
+
+    def test_editor_keeps_unlisted_skill_visible_and_only_prompts_for_real_changes(self):
+        draft = q.setup(self.active, {**FIRST, "skill": "Old name"})
+        for _ in range(2):
+            form = q.form_data(draft)
+            self.assertEqual(form["values"]["skill"], "Old name")
+            self.assertIn("Old name", form["skills"])
+            self.assertFalse(form["dirty"])
+        draft.change("focus", "speed")
+        self.assertTrue(q.form_data(draft)["dirty"])
 
     def test_character_branches_and_unicode(self):
         draft = self.draft
@@ -255,3 +262,65 @@ class QuestionnaireTest(unittest.TestCase):
             self.assertIn(label, text)
         with self.assertRaisesRegex(ValueError, bp.UPDATE_SAVE):
             bp.check_selection(draft.profile(), self.active)
+
+
+class QuickSetupTest(unittest.TestCase):
+    def test_two_answers_are_enough(self):
+        active = selection()
+        active["skills"][0].update(delivery=["spell"], damage=["fire"])
+        draft = q.setup(active)
+        draft.change("focus", "defence")
+        saved = bp.validate(draft.profile())
+        bp.check_selection(saved, active)
+        self.assertEqual(saved, FIRST | dict(fallback_stage=None, craft=[], focus="defence", protected_skills=[]))
+        self.assertEqual(q.setup(active, saved).profile(), saved)
+
+    def test_damage_uses_only_measured_output(self):
+        for stats, expected in (({}, "utility"), ({"TotalDPS": 23}, "hit"),
+                                ({"FullDPS": 12}, "full"), ({"CombinedDPS": 0}, "player"),
+                                ({"MinionCombinedDPS": 9, "CombinedDPS": 0}, "minion")):
+            active = selection()
+            active["stats"] = stats
+            active["skills"][0]["delivery"] = ["minion"]
+            draft = q.setup(active)
+            self.assertEqual(bp.validate(draft.profile())["metric"], expected)
+            self.assertIn(expected, q.form_data(draft)["metrics"])
+            self.assertIsNotNone(draft.profile()["life"])
+
+
+class LiveSetupTest(unittest.TestCase):
+    def test_skill_change_during_refresh_waits_for_the_new_gear(self):
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from build_controls import BuildControls
+
+        app = Mock(build=Path("fixtures/stormweaver.xml"))
+        app.live.ready = False
+        app.live.error = None
+        app.panel.bounds = None
+        active = selection()
+        with patch("build_controls.startup", return_value=(None, None, None, "")):
+            controls = BuildControls(app)
+            self.addCleanup(controls.close)
+            controls.job.result(timeout=5)
+            controls.tick(0)
+        controls.form = q.setup(active)
+        controls.form.change("focus", "speed")
+        controls.action("skill", "Arctic Armour")
+        controls.action("save", None)
+        self.assertIsNone(controls.profile)
+        self.assertEqual(controls.form.skill, "Ember Fusillade")
+        refreshed = selection()
+        refreshed["skills"][0]["main"] = False
+        refreshed["skills"][1].update(main=True, delivery=["support"])
+        refreshed["stats"] = {"EnergyShield": 40}
+        app.live.ready = True
+        with patch("build_controls.selection_for", return_value=refreshed):
+            controls.tick(1)
+            if controls.job:
+                controls.job.result(timeout=5)
+                controls.tick(2)
+        profile = bp.validate(controls.form.profile())
+        bp.check_selection(profile, refreshed)
+        self.assertEqual((profile["skill"], profile["metric"], profile["focus"]),
+                         ("Arctic Armour", "utility", "speed"))

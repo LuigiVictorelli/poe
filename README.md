@@ -4,7 +4,7 @@ This product isn't affiliated with or endorsed by Grinding Gear Games in any way
 
 Use PowerShell and 64-bit Python 3.11 or newer on Windows. [Install the shared engine](#install-the-shared-engine) before the first comparison.
 
-Install the profile validator and optional wiki image decoder with `python -m pip install -r requirements.txt`. Saved-build comparisons work without either package.
+Run `python -m pip install -r requirements.txt` for the overlay. It uses pywebview with the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). The comparison CLI also works without the overlay packages.
 
 ## Check an item in PoE2
 
@@ -26,24 +26,30 @@ Install the profile validator and optional wiki image decoder with `python -m pi
 
    Run the installer again to change characters or saves, or after moving the project. With no argument, it uses `builds/UigBot-Stormweaver.xml`. To start from a terminal, use `overlay.py` in place of `install.py`. Only one listener runs per Windows session.
 
-4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Reliquary panel without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
+4. Focus **Path of Exile 2**, hover an item and press **Ctrl+C** once. Leave the game focused until the comparison starts. A fresh copy opens the Gear Check panel without taking focus. Each compatible slot shows **BETTER**, **WORSE**, **UNCHANGED** or **UNUSABLE**. The table shows the current value, the proposed value and the change. Scroll for the reasons, warnings and other compatible slots.
 5. Drag the **Gear Check** title to move the panel. The panel keeps its distance from the game's upper-left corner when you move or resize the window. It stays inside the monitor's work area. Gear Check saves the position in `%LOCALAPPDATA%\poe\gear-check-position.txt` and restores it on restart.
 6. Click the question field to type and press **Enter** to ask. Click back into the game to compare another item. Scroll the transcript to revisit earlier turns.
 7. Click the red **×** to hide the panel. Press **F9** alone in the game or panel to show or hide it. The panel disappears while another app is active. Hiding keeps history and copy detection active.
 8. To stop Gear Check, right-click its tray icon and choose **Quit**. This cancels any comparison or Codex request in progress.
 
-Reliquary uses original decorations in `assets/` and Windows system fonts. Keep the assets folder beside `overlay.py`.
+Gear Check adapts the [Path of Assistant overlay](https://github.com/ariftahab/path-of-assistant/blob/f52a4a0e4c776b3ab10cfc50e5b9e5b72b4d7378/backend/overlay_app.py) approach to a frameless WebView2 window with a local page, a Windows tool window and a saved position. See the [MIT notice](docs/path-of-assistant-LICENSE.txt). Keep the assets folder beside `overlay.py`.
 
 ## Set up a build in the overlay
 
-Press **F9** and choose **Set up build**. Start with the main skill and weapon set selected in PoB2. Choose how to measure damage, which slots and skills to protect, and how you pay for each use. Set defensive floors, choose a priority, and review the answers. **Save build** applies to the next copy. **Build** opens the editor again. You can hide the panel while editing. A copy still uses the last saved answers.
+1. Press **F9** and choose **Set up build**.
+2. Pick the skill you use most. Gear Check starts with the selected skill and recalculates when you choose another one.
+3. Choose **Balanced**, **More damage**, **Stay alive** or **Move faster**, then **Save build**.
 
-**Use saved build only** keeps the original comparison. **Import JSON** opens a draft for review. **Export JSON** writes the last saved answers. A moved save needs a new profile or an import. Profiles live in `%LOCALAPPDATA%\poe\profiles\<save hash>\build_profile.json`. Local permissions and the character binding stay in `local_settings.json` beside it. See the [contract and example profiles](docs/gear-evaluation-contract.md).
+Copy an item to use the new settings. For a basic comparison, copy an item without setting up a build. **Edit build** reopens your choices. Hiding the panel keeps the draft. A copy during editing uses your last saved choices.
+
+Gear Check uses your current class and weapon set. If an old profile no longer matches, choose **Start over from current gear** in Settings. Gear Check infers damage types, costs and defences, assumes regeneration for paid skills and keeps enough Spirit for current reservations. Open **Advanced** to adjust these assumptions, protect other skills, lock gear, set limits or rank crafting goals. If the skill has no damage estimate, the judge compares other stats.
+
+In **Settings**, **Import JSON** opens a draft for review. **Export JSON** writes the last saved answers. A moved save needs a new profile or an import. Profiles live in `%LOCALAPPDATA%\poe\profiles\<save hash>\build_profile.json`. Local permissions and the character binding stay in `local_settings.json` beside it. See the [contract and example profiles](docs/gear-evaluation-contract.md).
 
 The local judge checks equipment requirements before locks, Spirit, sustain, and defensive floors. Then it weighs damage, survival, and movement for the current stage. **REVIEW** means the evidence does not support a recommendation. If the active build changed, update the selection in PoB2 and save again. Crafting potential never overrides an equip decision.
 
-* Click the stage to override it for this session. **Auto** uses a recent combat area, the last confirmed character level, your fallback stage, then the level in the save. A town retains the preceding combat stage until it expires. Stage changes priorities without changing the saved tree or stats.
-* In **Build**, open **Local settings** to opt into stage tracking. Select **Use Client.txt**, choose the log, enter the exact character name and click **Use this character**. The reader checks local English session, area and level events. It ignores chat. Use **Switch character** after an in-game switch. This setting is separate from the existing live gear shortcut described below.
+* Open **Settings** to override progress for this session. **Automatic** uses a recent combat area, the last confirmed character level, your fallback stage, then the level in the save. A town retains the preceding combat stage until it expires. Stage changes priorities without changing the saved tree or stats.
+* Open **Settings** to opt into stage tracking. Select **Use Client.txt**, choose the log, enter the exact character name and click **Use this character**. The reader checks local English session, area and level events. It ignores chat. Use **Switch character** after an in-game switch. This setting is separate from the existing live gear shortcut described below.
 * **Load wiki art** shares the English base or unique title and skill title with poe2wiki. It caches validated inventory icons locally. Missing images leave the original belt or crest in place. Game artwork belongs to Grinding Gear Games.
 * **Explain tradeoff** shows what Codex will receive. Confirm to share the slot ID, verdict, stage, build tags, limits, selected numerical facts, uncertainty codes and craft status. Codex can select a secondary fact and a follow-up. The grade stays local. No login or network connection is needed to compare items.
 
@@ -71,7 +77,7 @@ If the log is missing, startup and **Refresh** still work. Pass `--client-log` t
 python overlay.py --live Example --client-log "D:\Games\Path of Exile 2\logs\Client.txt"
 ```
 
-PoB2 imports the tree, jewels, equipment and skills into a fresh build. It picks the skill group with the most gems and uses its default configuration. Use a saved build for a specific skill, weapon set or encounter. Gear Check replaces a separate XML per character in `%LOCALAPPDATA%\poe\live` only after a successful import.
+PoB2 imports the tree, jewels, equipment and skills into a fresh build. It picks the skill group with the most gems and uses its default configuration. The overlay can select another enabled skill without editing this file. Use a saved build for a specific weapon set or encounter. Gear Check replaces a separate XML per character in `%LOCALAPPDATA%\poe\live` only after a successful import.
 
 Gear Check uses PoB2's OAuth permissions and only requests character data. It leaves PoB2 settings and saves unchanged. Refreshed tokens stay in `oauth.bin` in the same local folder, protected by Windows for your user account. If a refresh invalidates the old token, PoB2 may ask you to sign in again. To forget the Gear Check login, quit and remove `oauth.bin`. Gear Check can still reuse a valid PoB2 login.
 
@@ -82,8 +88,11 @@ Run these commands on a Windows desktop. Screen checks choose a non-primary moni
 ```powershell
 python -m pip install -r requirements.txt
 python verify_build.py --art
+python verify_build.py --live UigBot --skill "Ice Nova" --art
 python verify_overlay.py fixtures/stormweaver.xml --chat
 ```
+
+The live replay needs an existing login. Replace the example name and skill with your own. It writes a temporary profile and uses the normal live cache.
 
 The replay checks panel position, focus, F9 toggling and the verdict after a fresh Ctrl+C. It passes both shortcuts, repeats and releases to the same keyboard callback as the live overlay. A test adapter supplies the game bounds, foreground state, clipboard sequence and recorded belt text. The test never sends keys or touches the system clipboard. It runs the real engine and captures only the overlay window. Check `.audit/verdict.png` for **BETTER**, Onslaught Tether and +86 effective hit pool. The two Codex turns appear in `.audit/chat.png` and `.audit/follow-up.png`. Omit `--chat` for a local check.
 

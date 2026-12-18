@@ -16,9 +16,11 @@ jobs:
         include:
           - check: CLI regression tests
             command: python -m unittest -v
+          - check: WebView2 overlay replay
+            command: python verify_overlay.py
           - check: Stormweaver tooltip parity
             command: python verify.py fixtures/stormweaver.xml
-          - check: Tk build questionnaire
+          - check: WebView2 build setup
             command: python verify_build.py
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

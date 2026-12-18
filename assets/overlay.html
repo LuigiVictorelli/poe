@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; form-action 'none'; base-uri 'none'">
+<style>
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#665237 transparent}
+:root{color-scheme:dark;--gold:#e6c486;--line:#494033;--soft:#b7b5ae;--green:#8be2ba;--red:#ff9987}
+body{margin:0;overflow:hidden;background:#101316;color:#efeae1;font:15px/1.45 "Segoe UI",sans-serif;user-select:none}
+#panel{display:flex;flex-direction:column;width:536px;height:726px;border:1px solid #927143;
+ background:radial-gradient(ellipse at 50% -15%,#49301e60,transparent 60%),linear-gradient(130deg,#191b1d,#0d1014)}
+header,.row,nav,.actions,form{display:flex;align-items:center;gap:10px}
+header{padding:10px 16px 10px 21px;height:61px;background:linear-gradient(#2f2923,#191a1c);border-bottom:1px solid #645039}
+#grip{flex:1;display:flex;gap:13px;align-items:center;align-self:stretch;cursor:move;touch-action:none}
+.ruby{width:22px;height:22px;rotate:45deg;background:conic-gradient(#741c16,#fa9252,#ae351d,#481113,#b94c25,#741c16);border:1px solid #f0c379;outline:1px solid #84633d;outline-offset:3px;box-shadow:0 0 16px #e0562540;margin:0 6px}
+.brand,h1,h2,h3{font-family:Constantia,Georgia,serif;font-weight:400;margin:0;color:#ffe3ad}
+.brand{font-size:21px;text-transform:uppercase;letter-spacing:2.8px}
+h1{font-size:30px;line-height:1.2}
+h2{font-size:23px;line-height:1.2}
+h3{font-size:18px;margin:17px 0 7px}
+button,input,select{font:inherit;color:inherit;border:1px solid #514b40;border-radius:5px;background:#232529;min-height:36px;padding:6px 12px}
+button,select,summary,input[type=checkbox]{cursor:pointer}
+button{color:#efdab1;transition:background .12s,border-color .12s}
+button:hover:not(:disabled),select:hover,button.on{border-color:#bf9458;background:#3b3024}
+button.on{color:#ffdeb0;box-shadow:inset 0 0 16px #c7943525}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus,select:focus{outline:1px solid var(--gold);outline-offset:1px}
+button.primary{background:linear-gradient(#eccd90,#c3995d);border-color:#f7d69b;color:#20170f;font-weight:650;padding-inline:22px}
+button.primary:hover:not(:disabled){background:#ffe1a8}
+#hide{font:24px/1 "Segoe UI";background:#441f1c;border-color:#794238;color:#ffbeaa;padding:0;width:36px}
+#hide:hover{background:#7d3427}
+#identity{padding:12px 22px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #ffffff12}
+#identity>div,.grow{flex:1;min-width:0}
+#title{font-weight:600;overflow-wrap:anywhere}
+#zone,small,.muted,.note,a{font-size:13px;color:var(--soft)}
+#title.live:before{content:"";display:inline-block;background:var(--green);border-radius:50%;width:8px;height:8px;margin-right:9px;box-shadow:0 0 8px #66efaa88}
+#title.error:before{background:var(--red)}
+main{flex:1;overflow:auto;padding:16px 23px 10px;min-height:0;overflow-wrap:anywhere}
+p{margin:6px 0 10px}
+.kicker,th,.badge,kbd{font:600 12px/1.4 "Segoe UI";letter-spacing:1.3px;color:var(--gold);text-transform:uppercase}
+kbd{letter-spacing:.5px;border:1px solid var(--line);border-bottom-width:2px;padding:2px 6px;border-radius:4px}
+.actions,form{padding:13px 22px;border-top:1px solid var(--line);background:#111316}
+.actions button{min-height:43px}
+.actions .primary{flex:1}
+footer{font-size:11.5px;color:#a29e96;text-align:center;padding:6px 12px 9px;background:#111316}
+footer div{font-size:13px;color:#c8c0b5;margin-bottom:4px}
+#notice{font-size:14px;color:#ffdb9a;background:#332a1f;padding:8px 21px;cursor:pointer}
+nav{padding:10px 22px 0}
+nav span{margin-right:auto;font-size:14px;color:var(--soft)}
+.welcome{text-align:center;padding:48px 12px 20px}
+.welcome .ruby{margin:0 auto 35px;width:42px;height:42px}
+.welcome p{margin:13px auto 24px;max-width:355px}
+#editor .intro{margin:3px 0 14px;color:var(--soft)}
+label{display:block;margin:10px 0 5px;color:#ddd7cc}
+input,select{width:100%;background:#101216}
+input[type=checkbox]{width:17px;min-height:17px;vertical-align:middle;accent-color:#cca56c;margin-right:8px}
+#skill{font-size:18px;color:#ffdda2;height:45px;padding-left:14px;border-color:#806743}
+#priorities{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+#priorities button{display:flex;align-items:center;text-align:left;gap:12px;min-height:66px;padding:8px 12px}
+#priorities svg{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+#priorities strong{display:block;font-size:16px;font-weight:600}
+#priorities small{display:block}
+#priorities button.on:after{content:"✓";color:#e0bb7b;margin-left:auto}
+details{border-top:1px solid var(--line);padding:11px 0;margin-top:12px}
+summary{color:var(--gold);font-weight:500}
+.wrap{display:flex;flex-wrap:wrap;gap:6px}
+.wrap button{padding:4px 10px;font-size:14px;min-height:33px}
+#advanced{margin-top:13px}
+#advanced summary{font-size:16px}
+article+article,.swap+.swap{margin-top:23px;padding-top:18px;border-top:1px solid var(--line)}
+.hero{display:flex;align-items:center;gap:13px;margin-bottom:13px}
+.art{width:78px;height:78px;flex:none;position:relative;background:radial-gradient(#3d3528,#0d0f12);border:1px solid #957541;border-radius:5px}
+.art img{width:100%;height:100%;object-fit:contain}
+.art img.gem{position:absolute;right:-6px;bottom:-6px;width:34px;height:34px;background:#101214;border:1px solid #937341;border-radius:50%}
+.art.crest,.art.belt{background-image:url(@crest);background-position:-14px -10px}
+.art.belt{background-image:url(@belt)}
+.badge{border:1px solid currentColor;padding:6px 10px;border-radius:4px;background:#ffffff04}
+.upgrade,.gain{color:var(--green)}
+.downgrade,.unusable,.loss,.error{color:var(--red)}
+.reason{font-size:16px;background:#ffffff06;padding:9px 13px;border-left:2px solid #ac8a55;margin:8px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:10px 0}
+th,td{text-align:right;padding:5px 7px;border-bottom:1px solid #ffffff0f;overflow-wrap:anywhere}
+th:first-child,td:first-child{text-align:left}
+td:nth-child(2){color:#b9b6af}
+td:last-child{font-weight:600}
+tbody tr:nth-child(odd){background:#ffffff05}
+a{color:#d7ba89}
+form{padding-bottom:6px}
+form button{white-space:nowrap}
+[hidden]{display:none!important}
+</style>
+<div id="panel">
+<header><div id="grip" title="Drag to move"><i class="ruby"></i><span class="brand">Gear Check</span></div><kbd>F9</kbd><button id="hide" aria-label="Hide" title="Hide until F9 or your next copy">×</button></header>
+<div id="identity"><div><div id="title">Reading your build…</div><div id="zone"></div></div><button id="refresh" hidden>Refresh</button><button id="settings">Settings</button></div>
+<div id="notice" role="status" hidden></div>
+<nav><span id="stage"></span><button id="edit" class="primary" disabled>Set up build</button></nav>
+<main>
+<section id="home"><div id="welcome" class="welcome"><div class="ruby"></div><h1>Compare your gear</h1>
+<p>Hover over an item in Path of Exile 2 and press <kbd>Ctrl+C</kbd> to see what changes.</p>
+<p class="muted" id="welcomeTip"></p></div>
+<div id="history"></div></section>
+<section id="editor" hidden></section>
+<section id="options" hidden></section>
+</main>
+<div class="actions" hidden></div>
+<form hidden><input id="question" placeholder="Ask about this swap…" maxlength="1500" autocomplete="off"><button>Ask Codex</button></form>
+<footer><div id="hint">Ctrl+C compares an item  ·  F9 hides this panel</div>@notice</footer>
+</div>
+<script>@script</script>
+</html>

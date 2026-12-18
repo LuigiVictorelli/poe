@@ -1,6 +1,6 @@
 ---
 name: verify-poe
-description: Verify the PoE2 verdict CLI against stock Path of Building 2 and drive the Windows Gear Check overlay. Use for item or build changes, Reliquary, F9, focus, the red X, desktop shortcuts, single-instance launch, or tray Quit.
+description: Verify the PoE2 verdict CLI against stock Path of Building 2 and drive the Windows Gear Check overlay. Use for item or build changes, WebView2, F9, focus, the red X, desktop shortcuts, single-instance launch, or tray Quit.
 ---
 
 # Verify the PoE2 CLI and Gear Check
@@ -48,7 +48,7 @@ Check the selected monitor and window rectangles in the log. Explorer stays on i
 Run serially. Never send keys to PoE2, replace an installed shortcut, or quit an existing listener.
 
 ```powershell
-python -m pip install "Pillow>=12.1" pywin32 comtypes
+python -m pip install -r requirements.txt pywin32 comtypes
 if ($LASTEXITCODE) { throw "Overlay dependencies failed" }
 $overlayProof = python -B .agents/skills/verify-poe/scripts/check_overlay.py
 $exit = $LASTEXITCODE

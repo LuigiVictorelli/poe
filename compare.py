@@ -182,7 +182,6 @@ class Engine:
         except ValueError:
             if not item:
                 raise
-            # Keep the saved comparison so a stale profile still gets a mismatch review.
             return self._run(xml, item)
         if target["main"]:
             return self._run(xml, item) if item else saved

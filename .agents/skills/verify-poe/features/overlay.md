@@ -14,7 +14,7 @@ On a small display the client shrinks to fit. The check still requires the exact
 
 ## Compare and hide
 
-1. Start with the panel hidden. Press F9 to show it. Check `ready.png` for the Reliquary frame, red X, copy prompt, and question field. F9 again hides it.
+1. Start with the panel hidden. Press F9 to show it. Check `ready.png` for the WebView2 frame, red X and copy prompt. F9 again hides it.
 2. Copy the recorded belt. In `verdict.png`, Havoc Strap should read **BETTER** and replace Onslaught Tether. Check +86 effective hit pool, +36 life, and −3.9 mana regeneration per second.
 3. Drag the title. Check the settled position in `drag.png` and the log. Subtract the game's top left from the panel's top left.
 4. Move and resize the game. Check `resized.png` for the scaled panel. Its offset should stay the same unless it reaches the work area edge.
@@ -23,7 +23,7 @@ On a small display the client shrinks to fit. The check still requires the exact
 7. Check `restart.png` and the restart rectangle. A new Python process reads the position saved in the evidence directory. The panel should reopen at the same offset with an empty history.
 
 The check uses a generated Windows client with the game title and class. It passes press, repeat, and release events directly to the keyboard callback.
-Tk generates the clicks on the panel. This checks the bindings without a physical mouse or Windows mouse activation.
+The replay drives the WebView2 controls and sends pointer events to that renderer for dragging and text focus. It never moves the system cursor.
 The recorded copy supplies the clipboard sequence and belt text. The real panel and PoB2 calculate and display the result.
 This covers focus with generated input. It does not prove physical game input or clipboard ownership.
 If Windows denies access to the foreground thread, the check replays recorded game bounds and requires the original external window to keep focus.

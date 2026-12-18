@@ -8,4 +8,4 @@ Report each missing input or failed entry point with its reason.
 - [Equipment requirements](requirements.md) checks a blocked jacket, a belt that breaks a skill and an incompatible weapon.
 - [JSON and ring slots](json.md) checks pipes, export codes, warnings, both ring replacements and damage stats across builds.
 - [Invalid inputs](errors.md) checks exit codes and diagnostics.
-- [Gear Check overlay](overlay.md) checks Reliquary, F9, the red X, focus, resizing, the desktop shortcut, relaunch and tray Quit. Online follow-ups are optional.
+- [Gear Check overlay](overlay.md) checks WebView2, F9, the red X, focus, resizing, the desktop shortcut, relaunch and tray Quit. Online follow-ups are optional.

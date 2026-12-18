@@ -110,7 +110,7 @@ class PanelTest(unittest.TestCase):
     @patch("overlay.user")
     def test_first_show_fits_work_area_even_if_game_extends_off_screen(self, user):
         root = Mock()
-        root.frame.return_value = "0x123"
+        root.Handle.ToInt64.return_value = 0x123
         hook = CopyHook(Mock())
         hook.windows.client.return_value = -980, -750, 1280, 900
         panel = Panel(root, hook)
@@ -146,7 +146,7 @@ class PanelTest(unittest.TestCase):
     @patch("overlay.user")
     def test_copy_reveals_follows_and_only_entry_activates(self, user):
         root = Mock()
-        root.frame.return_value = "0x123"
+        root.Handle.ToInt64.return_value = 0x123
         hook = CopyHook(Mock())
         panel = Panel(root, hook)
         hook.windows.client.return_value = -1000, 20, 900, 700
@@ -160,12 +160,11 @@ class PanelTest(unittest.TestCase):
         panel.sync(False)
         self.assertEqual(user.SetWindowPos.call_args.args[2:], (26, 58, 268, 363, 0x50))
         user.SetForegroundWindow.assert_not_called()
-        entry = Mock()
-        panel.type_question(entry)
-        entry.focus_set.assert_called_once()
+        panel.focus_input()
+        root.webview.Focus.assert_called_once()
         hook.windows.client.return_value = None
         panel.sync(False)
-        user.ShowWindow.assert_called_once_with(panel.hwnd, 0)
+        root.Hide.assert_called_once_with()
         hook.windows.client.return_value = 0, 0, 320, 480
         panel.sync(False)
         self.assertEqual(user.SetWindowPos.call_count, 3)

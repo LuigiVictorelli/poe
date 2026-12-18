@@ -209,7 +209,7 @@ def _save(path, meta, png):
 
 
 class Artwork:
-    """One worker per overlay. Never perform HTTP, disk I/O or decoding on Tk."""
+    """One worker per overlay. Never perform HTTP, disk I/O or decoding on the UI thread."""
 
     def __init__(self, cache_dir: Path):
         self.cache = cache_dir

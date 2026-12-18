@@ -1,215 +1,182 @@
-"""Replay setup, edit and a real copied item on the verification monitor."""
+"""Drive the WebView2 setup and a recorded item against stock Path of Building 2."""
 
 import argparse
 from datetime import datetime
+import json
 from pathlib import Path
 import tempfile
-import time
-import tkinter as tk
 from unittest.mock import patch
 
-from PIL import ImageGrab
-
-from artwork import Artwork
-from build_profile import load_profile
+from build_profile import check_selection, load_profile
 from hotkey import CopyHook
+from live import Refresh, build_path
 from overlay import Overlay
-from test_hybrid import SAVE, STORM
-from verify_overlay import Recording
+from verify_overlay import Recording, click, drive, screenshot, wait, wait_for
 from verify_screen import panel_bounds, verification_monitor
 
 
-def descendants(widget):
-    for child in widget.winfo_children():
-        yield child
-        yield from descendants(child)
-
-
-def click(parent, label):
-    parent.update_idletasks()
-    widgets = [w for w in descendants(parent) if "text" in w.keys() and hasattr(w, "invoke")]
-    for widget in widgets:
-        if widget.cget("text").casefold() == label.casefold():
-            if isinstance(parent, tk.Text):
-                parent.see(str(widget))
-                parent.update_idletasks()
-            if not widget.winfo_ismapped():
-                raise AssertionError(f"Hidden control: {label}")
-            widget.invoke()
-            parent.update_idletasks()
-            return
-    raise AssertionError((label, [w.cget("text") for w in widgets]))
-
-
-def replay(monitor, folder, online):
+def replay(monitor, folder, args):
     recording = Recording(monitor.client(24, 40, 960, 820))
     hook = CopyHook(recording)
     profile = folder / "build_profile.json"
-    root = tk.Tk()
-    errors = []
-    root.report_callback_exception = lambda kind, exc, tb: errors.append(exc.with_traceback(tb))
-
-    def wait(until, message):
-        deadline = time.monotonic() + 60
-        while True:
-            root.update()
-            if errors:
-                raise errors[0]
-            if until():
-                return
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"{message} {controls.notice}")
-            time.sleep(0.02)
+    build = build_path(args.live) if args.live else Path("fixtures/stormweaver.xml")
+    app = Overlay(build, hook, live=args.live)
+    if app.live:
+        app.live.pending = Refresh.AUTOMATIC
+    controls = app.controls
 
     def capture(name):
-        root.after(250, root.quit)
-        root.mainloop()
         monitor.check(name, hook.panel, panel_bounds(recording.area))
-        image = ImageGrab.grab(window=hook.panel)
-        assert image.size == tuple(app.panel.bounds[2:])
-        image.save(Path(".audit") / (name + ".png"))
+        screenshot(app, Path(".audit") / (name + ".png"))
 
-    def copy():
-        hook.pending = (0, recording.game(), recording.sequence_number)
-        recording.sequence_number += 1
+    def press(title):
+        click(app, title)
 
-    try:
-        app = Overlay(root, SAVE, hook)
-        controls = app.controls
-        monitor.place("Hidden build panel", hook.panel)
+    def journey():
+        js = app.window.evaluate_js
         hook.toggle = True
-        wait(lambda: controls.bar.winfo_ismapped() and not controls.job, "Startup")
-        bar = controls.bar
-        assert root.winfo_containing(bar.winfo_rootx() + 20, bar.winfo_rooty() + 12) in bar.winfo_children()
-        capture("profile-setup")
-        click(controls.bar, "Set up build")
-        wait(lambda: controls.form, "Set up")
-        capture("questionnaire")
-        form = controls.form
-        click(form, "Next")
-        click(form, "Spell")
-        click(form, "Fire")
-        click(form, "Next")
-        click(form, "Next")
-        click(form, "Arctic Armour")
-        click(form, "Keep reservations")
-        click(form, "Next")
-        click(form, "Regeneration")
-        click(form, "Next")
-        click(form, "Life")
-        click(form, "Energy Shield")
-        click(form, "Next")
-        click(form, "Next")
-        capture("review")
-        click(form, "Save build")
-        wait(lambda: not controls.job, "Save")
-        assert not controls.form, controls.notice
+        wait(lambda: app.panel.bounds and not controls.loading, "startup")
+        if app.live:
+            wait(lambda: app.live.ready or app.live.error, "live sync", 180)
+            assert app.live.ready, app.live.error
+            print("PASS --live", args.live, "level", app.live.synced_level)
+        press("Set up build")
+        wait_for(app, ["Which skill do you use most?", "What matters most to you?"])
+        if args.skill:
+            js("const skill = document.querySelector('#skill'); skill.value = " + json.dumps(args.skill) +
+               "; skill.dispatchEvent(new Event('change'))")
+            wait(lambda: js("draft.values.skill") == args.skill, "skill recalculation")
+        press("Stay alive")
+        wait(lambda: js("draft.values.focus") == "defence", "priority")
+        text = js("document.body.innerText")
+        assert all(word not in text for word in ("DPS", "PoB", "weapon set", "8/8")), text
+        assert js("!document.querySelector('#advanced').open")
+        capture("live-setup" if args.live else "setup")
+        press("Save build")
+        wait_for(app, ["Build saved."])
         saved = load_profile(profile)
-        assert saved == STORM | {"fallback_stage": None, "craft": []}, saved
-        print("PASS questionnaire -> validated profile", saved["skill"], saved["metric"], saved["defences"])
-        controls.clear_notice()
-        wait(lambda: not controls.notice and any(w.cget("text") == "Build" for w in controls.bar.winfo_children()),
-             "Build menu")
-        click(controls.bar, "Build")
-        click(controls.page, "Edit")
-        wait(lambda: controls.form, "Edit")
-        form = controls.form
-        hook.toggle = True
-        wait(lambda: not app.panel.bounds, "F9 hide")
-        hook.toggle = True
-        wait(lambda: app.panel.bounds, "F9 show")
-        assert controls.form is form
-        for _ in range(6):
-            click(form, "Next")
-        click(form, "Defence")
-        click(form, "Next")
-        click(form, "Save build")
-        wait(lambda: not controls.job, "Edit save")
-        assert load_profile(profile) == saved | {"focus": "defence"}
-        print("PASS edit -> saved profile, draft retained across F9")
-        controls.menu()
-        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(folder / "export.json")):
-            click(controls.page, "Export JSON")
-        wait(lambda: not controls.job, "Export")
-        assert load_profile(folder / "export.json") == load_profile(profile)
-        controls.menu()
-        with patch("tkinter.filedialog.askopenfilename", return_value=str(folder / "export.json")):
-            click(controls.page, "Import JSON")
-        wait(lambda: controls.form, "Import")
-        click(controls.form, "Cancel")
-        if controls.form:
-            click(controls.form, "Discard draft")
-        assert controls.profile == load_profile(profile)
-        print("PASS export, import as draft, cancel preserves the active build")
-        if online:
-            app.wiki.cache = Artwork(folder / "art")
-            controls.menu()
-            click(controls.page, "Local settings")
-            click(controls.page, "Load wiki art")
-            click(controls.page, "Save settings")
-            wait(lambda: not controls.job, "Art permission")
-            assert controls.settings.wiki
-        stamp = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
-        log = folder / "Client.txt"
-        log.write_text(f"{stamp} 10 abc [INFO Client 42] : Example (Stormweaver) is now level 34\n"
-                       f'{stamp} 11 abc [DEBUG Client 42] Generating level 35 area "G3_1" with seed 1\n')
-        controls.local_settings()
-        with patch("tkinter.filedialog.askopenfilename", return_value=str(log)):
-            click(controls.page, "Choose Client.txt")
-        next(w for w in descendants(controls.page) if isinstance(w, tk.Entry)).insert(0, "Example")
-        click(controls.page, "Use this character")
-        wait(lambda: controls.state.get("stage") == "mid", "Confirmed Client.txt")
-        assert not app.turns and controls.state["level"] == 34
-        print("PASS local Client.txt level 34, mid combat area, no automatic comparison")
-        controls.menu()
-        click(controls.page, "Edit")
-        wait(lambda: controls.form, "Edit while comparing")
-        open_draft = controls.form
-        copy()
-        wait(lambda: app.turns and isinstance(app.turns[-1].get("comparison"), dict), "Verdict")
-        assert controls.form is open_draft and controls.pending == 1
-        click(open_draft, "Cancel")
-        assert not controls.form
-        print("PASS pending comparison preserves draft and uses saved profile")
+        check_selection(saved, controls.selection)
+        assert saved["focus"] == "defence"
+        assert saved["skill"] == (args.skill or "Ember Fusillade")
+        assert saved["delivery"] and saved["defences"]
+        print("PASS two questions -> schema-valid build_profile.json", saved["skill"], saved["focus"],
+              saved["delivery"], saved["damage"], saved["defences"], saved["metric"])
+        if args.skill == "Ice Nova":
+            assert controls.selection["stats"]["CombinedDPS"] > 0
+            print("PASS selected Ice Nova CombinedDPS", controls.selection["stats"]["CombinedDPS"])
+        if not app.live:
+            assert saved["character"]["ascendancy"] == "Stormweaver"
+            assert saved["metric"] == "player" and "spell" in saved["delivery"]
+            assert "fire" in saved["damage"] and saved["mana"]["mode"] == "regen"
+            press("Edit build")
+            wait_for(app, ["Which skill do you use most?"])
+            form = controls.form
+            hook.toggle = True
+            wait(lambda: not app.panel.bounds, "F9 hide")
+            hook.toggle = True
+            wait(lambda: app.panel.bounds, "F9 show")
+            assert controls.form is form
+            press("Balanced")
+            wait(lambda: js("draft.values.focus") == "balanced", "edit")
+            press("Advanced")
+            press("Arctic Armour")
+            wait(lambda: js("draft.values.protected_skills.includes('Arctic Armour')"), "protect")
+            press("Save build")
+            wait_for(app, ["Build saved."])
+            assert load_profile(profile) == saved | {"focus": "balanced", "protected_skills": ["Arctic Armour"]}
+            print("PASS edit, advanced protection, draft retained across F9")
+            press("Settings")
+            export = folder / "export.json"
+            with patch.object(app.window, "create_file_dialog", return_value=(str(export),)):
+                press("Export JSON")
+                wait_for(app, ["Profile exported"])
+                assert load_profile(export) == load_profile(profile)
+                press("Settings")
+                press("Import JSON")
+                wait_for(app, ["Review your build"])
+                press("Cancel")
+                press("Discard changes")
+                wait(lambda: controls.form is None, "cancel import")
+                assert controls.profile == load_profile(profile)
+            print("PASS export, import as draft, cancel preserves active profile")
+            stamp = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+            log = folder / "Client.txt"
+            log.write_text(f"{stamp} 10 abc [INFO Client 42] : Example (Stormweaver) is now level 34\n"
+                           f'{stamp} 11 abc [DEBUG Client 42] Generating level 35 area "G3_1" with seed 1\n')
+            press("Settings")
+            with patch.object(app.window, "create_file_dialog", return_value=(str(log),)):
+                press("Choose Client.txt")
+                wait(lambda: js("document.querySelector('#useLog').checked"), "log picker")
+            js("document.querySelector('#character').value='Example'")
+            press("Use this character")
+            wait(lambda: controls.state.get("stage") == "mid", "Client.txt")
+            assert not app.turns and controls.state["level"] == 34
+            print("PASS Client.txt level 34, mid combat area, no automatic comparison")
+        if args.art:
+            press("Settings")
+            js("document.querySelector('#options input').click()")
+            press("Save settings")
+            wait(lambda: controls.settings.wiki, "art permission")
+        if not app.live:
+            press("Edit build")
+            wait_for(app, ["Which skill do you use most?"])
+            form = controls.form
+        hook.pending = 0, recording.game(), recording.sequence_number
+        recording.sequence_number += 1
+        wait(lambda: app.turns and isinstance(app.turns[-1].get("comparison"), dict), "comparison")
+        if not app.live:
+            assert controls.form is form and controls.pending == 1
+            press("Cancel")
+            print("PASS pending comparison preserves draft and uses saved profile")
+        wait_for(app, ["Havoc Strap"])
         turn = app.turns[-1]
-        verdict = turn["comparison"]["comparisons"][0]["judgement"]
-        assert verdict["grade"] == "upgrade" and verdict["stage_source"] == "area"
-        print("PASS Havoc Strap", verdict["grade"], verdict["reason_id"], verdict["stage"], verdict["stage_source"])
-        if online:
-            wait(lambda: all(icon.future is None for icon in turn["icons"].values()), "Wiki")
+        result = turn["comparison"]
+        assert result["skill"] == saved["skill"]
+        verdict = result["comparisons"][0]["judgement"]
+        if not app.live:
+            assert verdict["grade"] == "upgrade" and verdict["stage_source"] == "area", verdict["reason"]
+        print("PASS Havoc Strap", result["skill"], verdict["grade"], verdict["reason_id"],
+              verdict["stage"], verdict["stage_source"])
+        if args.art:
+            wait(lambda: js("[...document.querySelectorAll('img')].filter(i=>i.naturalWidth>0).length===2"),
+                 "rendered artwork")
             for key in ("item", "gem"):
                 icon = turn["icons"][key]
                 assert icon.image, icon.title
-                print("PASS wiki", icon.title, icon.image.width(), icon.image.height(), icon.url)
-        capture("profile-verdict")
+                print("PASS wiki", icon.title, icon.url)
+        capture("live-verdict" if app.live else "profile-verdict")
         with patch("tradeoff.ask_codex", side_effect=ValueError("Offline")) as model:
-            click(app.transcript, "Explain tradeoff")
+            press("Explain tradeoff")
+            wait_for(app, ["Send to Codex"])
             model.assert_not_called()
-            click(app.transcript, "Send to Codex")
-            wait(lambda: isinstance(app.explanations[verdict["id"]], str), "Model fallback")
+            press("Send to Codex")
+            wait_for(app, ["The local result still applies."])
             model.assert_called_once()
-            assert "local result" in app.explanations[verdict["id"]] and verdict["grade"] == "upgrade"
+            assert verdict["grade"] == result["comparisons"][0]["judgement"]["grade"]
             print("PASS explicit model confirmation and offline fallback")
-        controls.set_stage("pinnacle")
-        assert controls.freeze("sample").override == "pinnacle"
-        controls.switch_character()
-        assert not controls.state and not controls.override
-        assert recording.reads == 1
-        assert len(app.turns) == 1
-        assert not errors, errors
-    finally:
-        root.destroy()
+        press("Settings")
+        js("document.querySelector('#options select').value='pinnacle'")
+        press("Save settings")
+        wait(lambda: controls.freeze("sample").override == "pinnacle", "override")
+        if not app.live:
+            press("Settings")
+            press("Switch character")
+            wait(lambda: not controls.state and not controls.override, "session reset")
+        assert recording.reads == 1 and len(app.turns) == 1
+
+    with patch("build_profile.profile_path", return_value=profile):
+        drive(app, monitor, journey)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--art", action="store_true", help="opt in to live wiki requests for the two public titles")
+    parser.add_argument("--art", action="store_true", help="request the two public wiki titles")
+    parser.add_argument("--live", help="sync a character using the existing login without opening a browser")
+    parser.add_argument("--skill", help="choose an alternate skill")
     args = parser.parse_args()
     Path(".audit").mkdir(exist_ok=True)
     with verification_monitor() as monitor, tempfile.TemporaryDirectory() as temp:
-        folder = Path(temp)
-        with patch("build_profile.profile_path", return_value=folder / "build_profile.json"):
-            replay(monitor, folder, args.art)
+        replay(monitor, Path(temp), args)
     print("PASS")
 
 
