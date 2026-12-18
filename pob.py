@@ -16,8 +16,11 @@ def check_engine(path):
     for name in ("runtime/lua51.dll", "src/HeadlessWrapper.lua"):
         if not (path / name).is_file():
             raise ValueError(f"Incomplete PoB2 checkout. Missing {path / name}.")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
-    if head != PIN or subprocess.check_output(["git", "--no-optional-locks", "status", "--porcelain"], cwd=path):
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True, creationflags=flags).strip()
+    if head != PIN or subprocess.check_output(
+        ["git", "--no-optional-locks", "status", "--porcelain"], cwd=path, creationflags=flags
+    ):
         raise ValueError(f"Expected a clean PoB2 checkout at {PIN} in {path}.")
 
 
