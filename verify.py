@@ -7,10 +7,12 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, chdir
 from difflib import unified_diff
 from pathlib import Path
 
-from compare import ROOT, run_pob
+from compare import ROOT, _call_comparison, _check_lua, _load_script
 from pob import PIN, engine_path
 
 BELT = Path("fixtures/belt.txt")
@@ -43,10 +45,45 @@ def doctor(build):
     print(f"PoB2 {PIN} | {engine} | level 34 Stormweaver | {build.as_posix()}")
 
 
-def cli(build, item, flag):
-    args = ["compare.py", build.as_posix(), item.as_posix(), flag]
-    print("python", *args, flush=True)
-    return subprocess.check_output([sys.executable, *args], text=True, encoding="utf-8")
+class SwapCase:
+    def __init__(self, title, build, item_path, slot, verdict, *requirements):
+        self.title = title
+        self.build = build
+        self.item_path = item_path
+        self.slot = slot
+        self.verdict = verdict
+        self.requirements = requirements
+        self.xml = build.read_bytes()
+        self.item = item_path.read_bytes()
+
+    def command(self, flag):
+        return ["compare.py", self.build.as_posix(), self.item_path.as_posix(), flag]
+
+
+def stock_swaps(cases):
+    engine = engine_path()
+    with chdir(engine / "src"), ExitStack() as stack:
+        lua, state = _load_script(stack, engine / "runtime", ROOT / "stock_tooltip.lua")
+        _check_lua(lua, state, lua.lua_pcall(state, 0, 1, 0))
+        results = []
+        for case in cases:
+            lua.lua_pushvalue(state, 1)
+            results.append(_call_comparison(lua, state, case.xml.decode("utf-8-sig"), case.item.decode().strip()))
+            lua.lua_settop(state, 1)
+        return results
+
+
+def worker_swaps(cases, worker_cls, cwd):
+    def cli(case, flag):
+        command = [sys.executable, *case.command(flag)]
+        result = worker.run(command, cwd=cwd, timeout=60)
+        if result.returncode:
+            message = result.stderr.decode("utf-8", "replace").strip()
+            raise SystemExit(message or f"compare.py exited with code {result.returncode}")
+        return result.stdout.decode("utf-8").replace("\r\n", "\n")
+
+    with worker_cls() as worker:
+        return [(cli(case, "--tooltip"), json.loads(cli(case, "--json"))) for case in cases]
 
 
 def check_numbers(swap, stock, rows):
@@ -65,20 +102,19 @@ def check_numbers(swap, stock, rows):
             raise SystemExit(f"Missing stock values in CLI: {row}")
 
 
-def check_swap(build, item_path, slot, verdict, *requirements):
-    xml = build.read_bytes()
-    item = item_path.read_bytes()
-    output = cli(build, item_path, "--tooltip")
+def check_swap(case, stock, output, data):
+    slot, verdict = case.slot, case.verdict
+    print(case.title)
+    print("python", *case.command("--tooltip"), flush=True)
     print(output, end="")
     table, separator, tooltip = output.partition("\nPoB2 tooltip\n")
-    stock = run_pob(xml.decode("utf-8-sig"), item.decode().strip(), script=ROOT / "stock_tooltip.lua")
     expected = [line for entry in stock["tooltip"] for line in entry.splitlines() if line]
     if not separator or tooltip.splitlines() != expected:
         diff = unified_diff(expected, tooltip.splitlines(), "PoB2", "CLI", lineterm="")
         raise SystemExit("Tooltip mismatch\n" + "\n".join(diff))
 
     rows = [" ".join(line.split()) for line in table.splitlines()]
-    data = json.loads(cli(build, item_path, "--json"))
+    print("python", *case.command("--json"), flush=True)
     swap, = data["comparisons"]
     if data["tooltip"] != expected or swap["slot"] != slot or data.get("ascendancy") != "Stormweaver":
         raise SystemExit(f"Expected the stock Stormweaver {slot} comparison in JSON.")
@@ -88,10 +124,10 @@ def check_swap(build, item_path, slot, verdict, *requirements):
         raise SystemExit("CLI verdict or reason differs from JSON.")
     check_numbers(swap, stock, rows)
     if verdict == "unusable":
-        check_unusable(swap, requirements)
+        check_unusable(swap, case.requirements)
     else:
         check_belt(swap, rows, expected)
-    if build.read_bytes() != xml or item_path.read_bytes() != item:
+    if case.build.read_bytes() != case.xml or case.item_path.read_bytes() != case.item:
         raise SystemExit("Input changed during verification.")
     print(f"PASS | {verdict} | {swap['reason']} | All {len(expected)} stock PoB2 tooltip lines and stats match")
     return swap
@@ -130,27 +166,43 @@ def check_unusable(swap, requirements):
 
 def verify(build):
     xml = build.read_bytes()
-    print("Armour above the character's level and Dexterity")
-    check_swap(build, ARMOUR, "Body Armour", "unusable", "level 63 (have 34)", "Dexterity 54 (have 7)")
     mod = b"66% increased Mana Regeneration Rate"
     if xml.count(mod) != 1:
         raise SystemExit("Expected one staff mana regeneration modifier.")
-    print("Saved build")
-    saved = check_swap(build, BELT, "Belt", "upgrade")
+    strength = b"+12 to Strength"
+    if xml.count(strength) != 1:
+        raise SystemExit("Expected one Strength modifier on Onslaught Tether.")
     with tempfile.TemporaryDirectory() as folder:
         variant = Path(folder) / "without-staff-regen.xml"
         variant.write_bytes(xml.replace(mod, b""))
-        print("Same build without the staff mana regeneration modifier")
-        reduced = check_swap(variant, BELT, "Belt", "downgrade")
-
-        strength = b"+12 to Strength"
-        if xml.count(strength) != 1:
-            raise SystemExit("Expected one Strength modifier on Onslaught Tether.")
         dex_belt = Path(folder) / "freezing-mark.xml"
         dex_belt.write_bytes(xml.replace(strength, b"+21 to Dexterity"))
-        print("Replacing the belt drops Dexterity below Freezing Mark's requirement")
-        check_swap(dex_belt, BELT, "Belt", "unusable",
-                   "Freezing Mark requires Dexterity 28 (have 7)", "Support Gems require Dexterity 15 (have 7)")
+        saved_belt = SwapCase("Saved build", build, BELT, "Belt", "upgrade")
+        cases = [
+            SwapCase("Armour above the character's level and Dexterity", build, ARMOUR, "Body Armour", "unusable",
+                     "level 63 (have 34)", "Dexterity 54 (have 7)"),
+            saved_belt,
+            SwapCase("Same build without the staff mana regeneration modifier", variant, BELT, "Belt", "downgrade"),
+            SwapCase("Replacing the belt drops Dexterity below Freezing Mark's requirement", dex_belt, BELT,
+                     "Belt", "unusable", "Freezing Mark requires Dexterity 28 (have 7)",
+                     "Support Gems require Dexterity 15 (have 7)"),
+        ]
+
+        from workers import CompareWorker
+
+        cwd = Path.cwd()
+        # Stock PoB2 changes the process working directory. Both CLI processes need an explicit cwd.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            stock = pool.submit(stock_swaps, cases)
+            worker = pool.submit(worker_swaps, cases, CompareWorker, cwd)
+            cold = pool.submit(subprocess.check_output, [sys.executable, *saved_belt.command("--json")], cwd=cwd)
+
+        swaps = []
+        for case, expected, (output, data) in zip(cases, stock.result(), worker.result(), strict=True):
+            if case is saved_belt and json.loads(cold.result()) != data:
+                raise SystemExit("Standalone and worker JSON differ for the saved belt.")
+            swaps.append(check_swap(case, expected, output, data))
+        _, saved, reduced, _ = swaps
 
     for side, regen in [("before", (38.4, 25.5)), ("after", (34.5, 22.9))]:
         original, variant = saved[side].copy(), reduced[side].copy()
