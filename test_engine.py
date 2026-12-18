@@ -5,12 +5,26 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import pob
 
 
 ROOT = Path(__file__).resolve().parent
 
 
 class SharedEngine(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows console creation")
+    def test_engine_git_checks_run_without_a_console(self):
+        with patch("subprocess.Popen", wraps=subprocess.Popen) as launch:
+            pob.engine_path()
+
+        commands = [call.args[0] for call in launch.call_args_list]
+        self.assertIn(["git", "rev-parse", "HEAD"], commands)
+        self.assertIn(["git", "--no-optional-locks", "status", "--porcelain"], commands)
+        for call in launch.call_args_list:
+            self.assertTrue(call.kwargs.get("creationflags", 0) & subprocess.CREATE_NO_WINDOW, call)
+
     def test_worktree_removal_preserves_engine(self):
         engine = Path(os.environ["LOCALAPPDATA"]) / "poe/PoB2/v0.26.0"
         files = [engine / "runtime/lua51.dll", engine / "src/HeadlessWrapper.lua"]
