@@ -2,8 +2,9 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from build_profile import check_selection, validate
-from compare import Engine, ROOT, read_build, read_item
+from compare import ROOT, read_build, read_item
 from judge import judge
+from suite_runtime import shared_engine
 from test_build_profile import FIRST
 
 
@@ -46,7 +47,7 @@ def change_spec(class_id, ascendancy_id, internal, nodes):
 class ComparisonEvidence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.engine = cls.enterClassContext(Engine())
+        cls.engine = shared_engine()
 
     def test_selection_reuses_the_saved_build_without_applying_the_swap(self):
         selected = self.engine.run(STORM, "")

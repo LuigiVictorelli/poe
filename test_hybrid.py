@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 from build_profile import validate
 from build_session import Copy, activate, revision, selection_for
-from chat import run_hidden
+from suite_runtime import shared_worker
 from test_build_profile import PROFILES
 
 FIXTURES = Path("fixtures")
@@ -20,7 +20,7 @@ class HybridComparison(unittest.TestCase):
         copy = Copy((FIXTURES / f"{item}.txt").read_text(encoding="utf-8"),
                     validate(profile), state, None, False, revision(build))
         with patch("tradeoff.ask_codex") as ask:
-            result = copy.compare(build, run_hidden)
+            result = copy.compare(build, shared_worker().run)
             ask.assert_not_called()
         for swap in result["comparisons"]:
             verdict = swap["judgement"]
@@ -42,8 +42,9 @@ class HybridComparison(unittest.TestCase):
             original = SAVE.read_bytes()
             build.write_bytes(original)
             draft = STORM | {"skill": "Ice Nova", "damage": ["cold"]}
+            run = shared_worker().run
             with patch("build_profile.profile_path", return_value=build.with_suffix(".json")):
-                profile, selection = activate(build, draft, run_hidden)
+                profile, selection = activate(build, draft, run)
             main, = [s for s in selection["skills"] if s["main"]]
             self.assertEqual(main["name"], "Ice Nova")
             self.assertEqual(main["delivery"], ["spell"])
@@ -51,7 +52,7 @@ class HybridComparison(unittest.TestCase):
             self.assertAlmostEqual(selection["stats"]["CombinedDPS"], 417.08, places=2)
 
             staff = "Item Class: Staves\nRarity: Normal\nVoltaic Staff\n--------"
-            result = Copy(staff, profile, {}, None, False, revision(build)).compare(build, run_hidden)
+            result = Copy(staff, profile, {}, None, False, revision(build)).compare(build, run)
             self.assertEqual(result["skill"], "Ice Nova")
             swap, = result["comparisons"]
             self.assertEqual(swap["before"], selection["stats"])
@@ -65,7 +66,7 @@ class HybridComparison(unittest.TestCase):
             tree.find(".//Gem[@nameSpec='Ice Nova']").set("enabled", "false")
             tree.write(build, encoding="utf-8")
             with self.assertRaises(ValueError):
-                selection_for(build, run_hidden, skill="Ice Nova")
+                selection_for(build, run, skill="Ice Nova")
             swap, = self.compare(build, profile)
             self.assertEqual(swap["judgement"]["reason_id"], "selection")
             self.assertEqual(swap["verdict"], "upgrade")

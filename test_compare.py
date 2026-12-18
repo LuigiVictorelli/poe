@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +9,8 @@ import unittest
 import xml.etree.ElementTree as ET
 import zlib
 
-from compare import Engine, rank, read_build, read_item, verdict
+from compare import rank, read_build, read_item, verdict
+from suite_runtime import shared_engine as engine, shared_worker
 from workers import CompareWorker
 
 
@@ -16,21 +18,6 @@ ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "fixtures/deadeye.xml"
 STORMWEAVER = ROOT / "fixtures/stormweaver.xml"
 DEFENCES = ("Life", "EnergyShield", "FireResist", "ColdResist", "LightningResist", "ChaosResist")
-_engine = None
-
-
-def engine():
-    global _engine
-    if _engine is None:
-        _engine = Engine().__enter__()
-    return _engine
-
-
-def tearDownModule():
-    global _engine
-    if _engine is not None:
-        _engine.close()
-        _engine = None
 
 
 def compare(item, build=BUILD, *, pipe=False):
@@ -47,7 +34,7 @@ def compare(item, build=BUILD, *, pipe=False):
 class WorkerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.worker = cls.enterClassContext(CompareWorker())
+        cls.worker = shared_worker()
 
     def cli(self, *args, input=None):
         command = [sys.executable, ROOT / "compare.py", *args]
@@ -240,10 +227,16 @@ class TooltipParity(unittest.TestCase):
             self.assertAlmostEqual(swap["before"]["MinionCombinedDPS"], 179.1, places=1)
 
     def test_invalid_inputs(self):
-        for build, item in [(ROOT / "fixtures/upgrade.txt", b"text"), (BUILD, b""), (BUILD, b"invalid")]:
+        cases = [(ROOT / "fixtures/upgrade.txt", b"text"), (BUILD, b""), (BUILD, b"invalid")]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            runs = [
+                pool.submit(subprocess.run, [sys.executable, "compare.py", build, "--json"],
+                            cwd=ROOT, input=item, capture_output=True)
+                for build, item in cases
+            ]
+        for (build, item), run in zip(cases, runs):
             with self.subTest(build=build, item=item):
-                result = subprocess.run([sys.executable, "compare.py", build, "--json"],
-                                        cwd=ROOT, input=item, capture_output=True)
+                result = run.result()
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(result.stdout)
                 self.assertNotIn(b"Traceback", result.stderr)
