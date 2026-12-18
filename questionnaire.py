@@ -2,21 +2,10 @@ from collections import Counter
 from copy import deepcopy
 import math
 import re
-import tkinter as tk
 
 import build_profile as bp
 
 
-PROMPTS = (
-    "Who are you building?",
-    "Which skill and weapon set should win?",
-    "Which result describes your damage?",
-    "What must keep working?",
-    "How do you pay for the skill?",
-    "What keeps you alive?",
-    "What matters most?",
-    "Review this build",
-)
 DELIVERY = ("attack", "spell", "minion", "companion", "totem", "trap", "trigger",
             "ailment", "dot", "support", "shapeshift", "other")
 HITS = ("physical", "fire", "cold", "lightning", "chaos")
@@ -114,7 +103,6 @@ class Draft:
     def __init__(self, selection, profile=None, review=False):
         self.selection = selection
         self.imported = review
-        self.step = 8 if review else 1
         self.values = v = {}
         p = deepcopy(profile) if profile else {}
         base, asc = bp.class_names(p["character"]) if p else bp.saved_names(selection)
@@ -448,415 +436,49 @@ def review_sections(draft):
     yield "Priorities", f"{display(p['focus'])} · Fallback · {stage}\nCrafting · {craft}"
 
 
-PANEL, GOLD, MUTED, INK, LOSS = "#1c1713", "#f1d396", "#c6bcae", "#e6ded0", "#ff997e"
-INPUT, EDGE, BUTTON, ACTIVE = "#090705", "#6e5131", "#39291a", "#52391f"
+def available_metrics(stats):
+    return {key: title for key, (title, stat) in METRICS.items()
+            if stat is None or stats.get(stat) is not None}
 
 
-class Questionnaire(tk.Frame):
-    """A single inline form. Only deliberate clicks request foreground activation."""
+def setup(selection, profile=None, *, imported=False):
+    draft = Draft(selection, profile, review=imported)
+    if profile:
+        return draft
+    main = next((s for s in draft.skills if s["main"]), None)
+    if not main:
+        raise ValueError("No active skill found. Equip a skill and refresh your gear.")
+    stats = selection["stats"]
+    values = draft.values
+    values["delivery"] = main.get("delivery") or (["minion"] if main.get("minion") else ["other"])
+    values["damage"] = main.get("damage", [])
+    choices = available_metrics(stats)
+    preferred = suggest_metric(values["delivery"])
+    values["metric"] = next(key for key in (preferred, "player", "minion", "hit", "full", "utility")
+                            if key in choices)
+    for resource in ("mana", "life"):
+        name = resource.title()
+        if values[resource] is None or stats.get(name + "PercentCost") or stats.get(name + "PercentPerSecondCost"):
+            draft.change(resource, "regen")
+    values["defences"] = [key for key, names in LAYERS.items()
+                          if key != "mana" and any(stats.get(stat, 0) > 0 for stat in names)
+                          and not (key == "life" and stats.get("ChaosImmune") and stats.get("Life") == 1)]
+    if any(value for key, value in stats.items() if key.endswith("MindOverMatter")):
+        values["defences"].append("mana")
+    if not values["defences"]:
+        values["defences"] = ["other"]
+    draft.initial = deepcopy(values)
+    return draft
 
-    def __init__(self, parent, *, selection, profile, on_save, on_cancel, focus_entry, scale, review=False):
-        super().__init__(parent, bg=PANEL)
-        self.draft = Draft(selection, profile, review)
-        self.v = self.draft.values
-        self.on_save, self.on_cancel, self.focus_entry = on_save, on_cancel, focus_entry
-        self.scale = scale
-        self.advanced = bool(self.v["speed_pct"] or any(self.v["hit_" + kind] for kind in HITS))
-        self.discarding = False
-        self.saving = False
-        self.title = tk.Label(self, bg=PANEL, fg=GOLD, justify="left", anchor="w")
-        self.title.pack(fill="x")
-        self.nav = tk.Frame(self, bg=PANEL)
-        self.nav.pack(side="bottom", fill="x")
-        self.message = tk.Label(self, bg=PANEL, fg=LOSS, justify="left", anchor="w")
-        self.message.pack(side="bottom", fill="x")
-        self.view = tk.Canvas(self, bg=PANEL, bd=0, highlightthickness=0, takefocus=False)
-        bar = tk.Scrollbar(self, command=self.view.yview, takefocus=False)
-        bar.pack(side="right", fill="y")
-        self.view.configure(yscrollcommand=bar.set)
-        self.view.pack(fill="both", expand=True)
-        self.body = tk.Frame(self.view, bg=PANEL)
-        window = self.view.create_window(0, 0, window=self.body, anchor="nw")
-        self.view.bind("<Configure>", lambda e: self.view.itemconfigure(window, width=e.width))
-        self.body.bind("<Configure>", lambda e: self.view.configure(scrollregion=self.view.bbox("all")))
-        self.view.bind("<MouseWheel>", self._wheel)
-        self.body.bind("<MouseWheel>", self._wheel)
-        self._render()
 
-    def _px(self, pixels):
-        return max(1, round(self.scale * pixels))
-
-    def _font(self, size, bold=False):
-        return "Cambria", -self._px(size), "bold" if bold else "normal"
-
-    def _text(self, text, *, heading=False, warning=False, parent=None):
-        fg = LOSS if warning else GOLD if heading else MUTED
-        widget = tk.Label(parent or self.body, text=text, font=self._font(17 if heading else 16, heading),
-                          anchor="w", justify="left", bg=PANEL, fg=fg, wraplength=self._px(352))
-        widget.pack(fill="x", pady=(self._px(7) if heading else 0, self._px(2)))
-        return widget
-
-    def _row(self):
-        row = tk.Frame(self.body, bg=PANEL)
-        row.pack(fill="x", pady=self._px(1))
-        return row
-
-    def _control(self, widget, field):
-        self.controls.append(widget)
-        self.fields.setdefault(field, widget)
-        widget.configure(takefocus=True, highlightthickness=1, highlightcolor=GOLD)
-        widget.bind("<Button-1>", lambda e: self.focus_entry(widget))
-        widget.bind("<FocusIn>", lambda e: self._reveal(widget))
-        widget.bind("<Tab>", lambda e: self._tab(widget, 1))
-        widget.bind("<Shift-Tab>", lambda e: self._tab(widget, -1))
-        widget.bind("<Return>", self._enter)
-        widget.bind("<KP_Enter>", self._enter)
-        widget.bind("<Escape>", self._escape)
-        return widget
-
-    def _button(self, parent, text, command, field, *, side="left", expand=False, enabled=True):
-        button = tk.Button(parent, text=text, command=command, cursor="hand2", font=self._font(16),
-                           bg=BUTTON, fg=GOLD, activebackground=ACTIVE, activeforeground=INK,
-                           disabledforeground=MUTED, state="normal" if enabled else "disabled",
-                           borderwidth=0, relief="flat", highlightbackground=EDGE,
-                           padx=self._px(8), pady=self._px(3))
-        button.pack(side=side, fill="x", expand=expand, padx=self._px(2), pady=self._px(2))
-        return self._control(button, field)
-
-    def _choices(self, field, options, *, checks=False, columns=1, refresh=False, notes=None):
-        current = self.v[field]
-        group = tk.Frame(self.body, bg=PANEL)
-        group.pack(fill="x")
-        if not checks:
-            variable = tk.StringVar(self, value=str(current))
-            self.variables.append(variable)
-        for index, (value, text) in enumerate(options.items()):
-            column = index % columns
-            group.columnconfigure(column, weight=1, uniform="option")
-            if checks:
-                variable = tk.BooleanVar(self, value=value in current)
-                self.variables.append(variable)
-            control = tk.Checkbutton if checks else tk.Radiobutton
-            args = {} if checks else {"value": str(value)}
-            cell = tk.Frame(group, bg=PANEL)
-            cell.grid(row=index // columns, column=column, sticky="ew", pady=self._px(1))
-            widget = control(cell, text=text, variable=variable, **args, cursor="hand2",
-                             command=lambda x=value: self._choose(field, x, checks, refresh),
-                             font=self._font(16), justify="left", anchor="w", fg=INK, bg=PANEL,
-                             selectcolor=INPUT, activebackground=ACTIVE, activeforeground=GOLD, bd=0,
-                             highlightbackground=PANEL, wraplength=self._px(348 // columns - 22))
-            if notes and notes.get(value):
-                tk.Label(cell, text=notes[value], font=self._font(15), bg=PANEL,
-                         fg=MUTED).pack(side="right", padx=self._px(4))
-            widget.pack(fill="x")
-            self._control(widget, field)
-
-    def _entry(self, field, title):
-        row = self._row()
-        tk.Label(row, text=title, anchor="w", bg=PANEL, fg=INK, font=self._font(16)).pack(side="left")
-        entry = tk.Entry(row, bg=INPUT, fg=INK, insertbackground=GOLD,
-                         relief="flat", borderwidth=0, highlightbackground=EDGE,
-                         font=self._font(17), width=8, selectbackground=ACTIVE)
-        entry.insert(0, self.v[field])
-
-        def typed(text):
-            self.draft.change(field, text)
-            if field == "custom_class" and "custom_ascendancy" in self.fields:
-                self.fields["custom_ascendancy"].delete(0, "end")
-            return True
-
-        entry.configure(validate="key", validatecommand=(entry.register(typed), "%P"))
-        entry.pack(side="right", fill="x", expand=True, padx=self._px(4), ipady=self._px(3))
-        self._control(entry, field)
-
-    def _choose(self, field, value, checks, refresh):
-        if checks:
-            self.draft.toggle(field, value)
-        else:
-            self.draft.change(field, value)
-        if refresh:
-            self._redraw()
-
-    def _redraw(self):
-        focused = self.focus_get()
-        index = self.controls.index(focused) if focused in self.controls else None
-        position = self.view.yview()[0]
-        self._render()
-        self.view.yview_moveto(position)
-        if index is not None:
-            self.controls[min(index, len(self.controls) - 1)].focus_set()
-
-    def resize(self, scale):
-        if scale != self.scale:
-            self.scale = scale
-            message = self.message.cget("text")
-            self._redraw()
-            self.message.configure(text=message)
-
-    def _wheel(self, event):
-        self.view.yview_scroll(-1 if event.delta > 0 else 1, "units")
-        return "break"
-
-    def _bind_wheel(self, widget):
-        widget.bind("<MouseWheel>", self._wheel)
-        for child in widget.winfo_children():
-            self._bind_wheel(child)
-
-    def _reveal(self, widget):
-        if widget.master is self.nav:
-            return
-        offset = widget.winfo_rooty() - self.view.winfo_rooty()
-        overflow = offset + widget.winfo_height() - self.view.winfo_height()
-        if offset < 0 or overflow > 0:
-            delta = offset if offset < 0 else overflow
-            self.view.yview_moveto(self.view.yview()[0] + delta / max(1, self.body.winfo_height()))
-
-    def _tab(self, widget, direction):
-        index = self.controls.index(widget)
-        for _ in self.controls:
-            index = (index + direction) % len(self.controls)
-            if self.controls[index].cget("state") != "disabled":
-                self.controls[index].focus_set()
-                break
-        return "break"
-
-    def _enter(self, event):
-        if self.discarding:
-            event.widget.invoke()
-        elif self.draft.step != 8 or event.widget is self.forward:
-            self._advance()
-        return "break"
-
-    def _escape(self, event):
-        self.cancel()
-        return "break"
-
-    def error(self, message):
-        if self.saving:
-            self.saving = False
-            for widget in self.controls:
-                widget.configure(state="normal")
-        self.message.configure(text=message)
-
-    def cancel(self):
-        if self.saving:
-            return
-        if self.discarding:
-            self._go(self.draft.step)
-        elif self.draft.dirty:
-            self.discarding = True
-            self._render()
-            self.fields["keep"].focus_set()
-        else:
-            self.on_cancel()
-
-    def _go(self, step):
-        self.discarding = False
-        self.draft.step = step
-        self._render()
-        self.view.yview_moveto(0)
-        self.controls[0].focus_set()
-
-    def _advance(self):
-        if self.saving:
-            return
-        step = self.draft.step
-        try:
-            if step == 8:
-                profile = self.draft.profile()
-                self.saving = True
-                for widget in self.controls:
-                    widget.configure(state="disabled")
-                self.on_save(profile)
-            else:
-                self.draft.answers(step)
-                self._go(step + 1)
-        except AnswerError as error:
-            if step == 6 and error.field not in self.fields:
-                self._expand_limits()
-            self.error(str(error))
-            widget = self.fields[error.field]
-            widget.focus_set()
-            self._reveal(widget)
-
-    def _render(self):
-        for parent in (self.body, self.nav):
-            for child in parent.winfo_children():
-                child.destroy()
-        self.controls, self.fields, self.variables = [], {}, []
-        step = self.draft.step
-        self.title.configure(text=f"{step} / 8    {PROMPTS[step - 1]}", wraplength=self._px(382),
-                             font=self._font(19, True), pady=self._px(5))
-        self.message.configure(text="", font=self._font(15), wraplength=self._px(375))
-        if self.discarding:
-            self._text("Discard your unsaved changes?", heading=True)
-            self._button(self.nav, "Discard draft", self.on_cancel, "discard", expand=True)
-            self._button(self.nav, "Keep editing", self.cancel, "keep", expand=True)
-            return
-        pages = (self._character, self._skill, self._metric, self._protection,
-                 self._costs, self._defences, self._priorities, self._review)
-        pages[step - 1]()
-        self._button(self.nav, "Back", lambda: self._go(step - 1), "back", enabled=step > 1, expand=True)
-        self.forward = self._button(self.nav, "Save build" if step == 8 else "Next",
-                                    self._advance, "next", expand=True)
-        self._button(self.nav, "Cancel", self.cancel, "cancel", expand=True)
-        if self.saving:
-            for widget in self.controls:
-                widget.configure(state="disabled")
-        for child in self.body.winfo_children():
-            self._bind_wheel(child)
-
-    def _character(self):
-        self._choices("class", {**{key: key for key in bp.ROSTER}, None: "Other class or ascendancy"},
-                      columns=2, refresh=True)
-        base = self.v["class"]
-        if base:
-            self._text("Ascendancy", heading=True)
-            names = {name: "Abyssal Lich (Lich variant)" if name == "Abyssal Lich" else name
-                     for name in bp.ROSTER[base]}
-            self._choices("ascendancy", {None: "Not ascended", **names}, columns=2)
-        else:
-            self._entry("custom_class", "Class")
-            self._entry("custom_ascendancy", "Ascendancy (optional)")
-
-    def _skill(self):
-        self._text("Weapon set", heading=True)
-        sets = {number: f"Set {number}" for number in self.draft.selection["sets"]}
-        self._choices("weapon_set", sets, columns=3, refresh=True)
-        self._text("Enabled skills in this set", heading=True)
-        self._choices("skill", {**{key: key for key in self.draft.skill_names}, None: "Other"}, refresh=True)
-        if self.v["skill"] is None:
-            self._entry("other_skill", "Skill name")
-        self._text("How does it deal damage?", heading=True)
-        self._choices("delivery", {key: display(key) for key in DELIVERY}, checks=True, columns=2)
-        self._text("Damage types after conversion", heading=True)
-        self._text("Leave blank for a pure support.")
-        self._choices("damage", {key: display(key) for key in DAMAGE}, checks=True, columns=2)
-
-    def _metric(self):
-        stats = self.draft.action_stats
-        self._choices("metric", {key: spec[0] for key, spec in METRICS.items()}, refresh=True)
-        self._text(_source(stats, self.v["metric"]), heading=True)
-        source = METRICS[self.v["metric"]][1]
-        if source and source not in stats:
-            self._text(f"Missing {source} for this selection. Check the enabled groups in PoB2.", warning=True)
-
-    def _unavailable(self, field, choices):
-        for value in self.v[field]:
-            if value not in choices:
-                row = self._row()
-                self._button(row, "Remove", lambda x=value: self._choose(field, x, True, True),
-                             "remove", side="right")
-                self._text(f"Unavailable · {value}", parent=row, warning=True)
-
-    def _protection(self):
-        self._text(f"Always protected · {self.draft.skill}", heading=True)
-        self._text("Protect additional enabled skills", heading=True)
-        self._text("Consider persistent skills and any summons that must stay active.")
-        choices, ambiguous = self.draft.protection_choices()
-        skills = {name: name if name == skill["name"] else f"{name} ({skill['name']})"
-                  for name, skill in choices.items()}
-        notes = {name: "Persistent" for name, skill in choices.items() if skill.get("persistent") or skill.get("spirit_reserved")}
-        self._choices("protected_skills", skills, checks=True, notes=notes)
-        if ambiguous:
-            self._text("Multiple enabled groups use " + ", ".join(ambiguous) + ". " + bp.UPDATE_SAVE, warning=True)
-        self._unavailable("protected_skills", skills)
-        self._text("Lock slots, including empty slots", heading=True)
-        slots = {slot: slot + (" (empty)" if self.draft.selection["slots"][slot] is None else "")
-                 for slot in self.draft.slots}
-        self._choices("locked_slots", slots, checks=True, columns=2)
-        self._unavailable("locked_slots", slots)
-        self._text("How much Spirit must stay free after reservations?", heading=True)
-        free = _value(self.draft.selection["stats"], "SpiritUnreserved")
-        self._text(f"Free Spirit in save · {free}")
-        self._choices("spirit", {"report": "Report only", "keep": "Keep reservations",
-                                 "extra": "Save room for another skill"}, refresh=True)
-        if self.v["spirit"] == "extra":
-            self._entry("extra", "Extra Spirit cost")
-
-    def _costs(self):
-        for resource in ("mana", "life"):
-            self._text(_cost_line(self.draft.action_stats, resource), heading=True)
-            if resource == "life":
-                self._text("A Life payment must leave at least 1 Life.")
-            self._choices(resource, COSTS, columns=2, refresh=True)
-            mode = self.v[resource]
-            if mode and mode != "none":
-                self._entry(resource + "_keep", f"{resource.title()} buffer")
-            if mode == "burst":
-                self._entry(resource + "_seconds", "Burst seconds")
-            elif mode == "conditional":
-                self._text("Assumed recovery source", heading=True)
-                self._choices(resource + "_source", {key: display(key) for key in SOURCES}, columns=2)
-
-    def _expand_limits(self):
-        self.advanced = not self.advanced
-        self._redraw()
-
-    def _defences(self):
-        stats = self.draft.selection["stats"]
-        self._choices("defences", {key: display(key) for key in LAYERS}, checks=True, columns=2,
-                      notes={key: _rating(stats, key) for key in LAYERS})
-        for element in ("elemental", "chaos"):
-            self._text(f"{element.title()} resistance floor", heading=True)
-            self._choices(element, {"stage": "Stage guide (soft)", "cap": "At cap", "minimum": "At least X%"},
-                          columns=3, refresh=True)
-            if self.v[element] == "minimum":
-                self._entry(element + "_pct", f"Minimum {element} %")
-        self._button(self._row(), "Advanced  −" if self.advanced else "Advanced  +", self._expand_limits,
-                     "advanced", expand=True)
-        if self.advanced:
-            self._text("Set hard limits or leave blank for no limit.")
-            self._entry("speed_pct", "Minimum net movement %")
-            self._text("Minimum survivable hit", heading=True)
-            for kind in HITS:
-                self._entry("hit_" + kind, display(kind))
-
-    def _toggle_crafting(self):
-        self.draft.change("crafting", not self.v["crafting"])
-        self._redraw()
-
-    def _move(self, target, offset):
-        self.draft.move(target, offset)
-        self._redraw()
-
-    def _priorities(self):
-        self._choices("focus", {key: display(key) for key in FOCUS}, columns=2)
-        self._text("If live context is missing", heading=True)
-        self._choices("fallback_stage", STAGES)
-        variable = tk.BooleanVar(self, value=self.v["crafting"])
-        self.variables.append(variable)
-        toggle = tk.Checkbutton(self.body, text="Show crafting options", variable=variable,
-                                command=self._toggle_crafting, cursor="hand2", font=self._font(17, True),
-                                anchor="w", fg=GOLD, bg=PANEL, selectcolor=INPUT, activebackground=ACTIVE,
-                                activeforeground=INK, highlightbackground=PANEL, bd=0)
-        toggle.pack(fill="x", pady=self._px(5))
-        self._control(toggle, "crafting")
-        if self.v["crafting"]:
-            self._choices("craft", {key: display(key) for key in CRAFT}, checks=True, columns=2, refresh=True)
-            for index, key in enumerate(self.v["craft"]):
-                row = self._row()
-                self._button(row, "Down", lambda k=key: self._move(k, 1), "down", side="right",
-                             enabled=index < len(self.v["craft"]) - 1)
-                self._button(row, "Up", lambda k=key: self._move(k, -1), "up", side="right", enabled=index > 0)
-                self._text(f"{index + 1}. {display(key)}", parent=row)
-
-    def _review(self):
-        selection = self.draft.selection
-        base, asc = bp.saved_names(selection)
-        main = [s["name"] for s in bp.skills_for_set(selection, selection["weapon_set"]) if s["main"]]
-        skill = main[0] if len(main) == 1 else "Missing main skill"
-        self._text("Active PoB2 save", heading=True)
-        self._text(f"{base} · {asc or 'Not ascended'} · Level {selection.get('level') or 'missing'}\n"
-                   f"{skill} · Set {selection['weapon_set']}")
-        try:
-            bp.check_selection(self.draft.profile(), selection)
-        except ValueError as error:
-            self._text(str(error), warning=True)
-        else:
-            self._text("Draft matches the active selection.")
-        for step, (title, text) in enumerate(review_sections(self.draft), 1):
-            row = self._row()
-            self._button(row, "Edit", lambda number=step: self._go(number), "edit", side="right")
-            self._text(title, heading=True, parent=row)
-            self._text(text)
+def form_data(draft):
+    options, _ = draft.protection_choices()
+    metrics = available_metrics(draft.action_stats)
+    skills = draft.skill_names
+    if draft.skill and draft.skill not in skills:
+        skills.append(draft.skill)
+    return dict(values=dict(draft.values, skill=draft.skill), skills=skills, dirty=draft.dirty,
+                protection=list(options), slots=draft.slots,
+                level=draft.selection["level"], metrics=metrics, delivery=DELIVERY, damage=DAMAGE,
+                defences=list(LAYERS), craft=CRAFT, stages=list(STAGES.items()), sources=SOURCES,
+                costs=COSTS, imported=draft.imported)

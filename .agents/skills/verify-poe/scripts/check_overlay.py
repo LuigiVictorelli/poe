@@ -68,18 +68,54 @@ def game_window(monitor, area):
             gui.UnregisterClass(atom, game.hInstance)
 
 
+@contextmanager
+def active_game(monitor, area):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from threading import Event
+    import win32gui as gui
+    from verify_screen import physical_pixels
+
+    ready = Future()
+    stop = Event()
+
+    def pump():
+        try:
+            with physical_pixels(), game_window(monitor, area) as game:
+                ready.set_result(game)
+                while not stop.wait(.01):
+                    gui.PumpWaitingMessages()
+        except Exception as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            raise
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        task = pool.submit(pump)
+        try:
+            yield ready.result(timeout=10)
+        finally:
+            stop.set()
+            task.result()
+
+
 def replay(proof, monitor, restart=False):
-    import tkinter as tk
+    import time
     import win32gui as gui
     from hotkey import CopyHook, F9, KeyEvent, Windows, window_pid
     from overlay import Overlay
     from verify_overlay import Recording, check_table, screenshot, wait_for
-    from verify_screen import click_close, drag, panel_bounds
+    from verify_overlay import drive, drag, mouse, send_input, wait
+    from verify_screen import panel_bounds
 
     class Game(Recording, Windows):
         game = Windows.game
         in_scope = Windows.in_scope
-        client = Windows.client
+        allowed = None
+
+        def client(self, panel):
+            if not self.allowed or gui.GetForegroundWindow() not in (self.allowed, panel):
+                return None
+            return Windows.client(self, panel)
 
     area = monitor.client(0, 0, 960, 820)
     bounds = panel_bounds(area)
@@ -110,22 +146,22 @@ def replay(proof, monitor, restart=False):
             hook.callback(0, 0x101, c.addressof(event))
 
     def check(action, visible):
-        root.after(150, root.quit)
-        root.mainloop()
+        time.sleep(.25)
         foreground = gui.GetForegroundWindow()
         print(action, "panel", panel, "visible", gui.IsWindowVisible(panel), "foreground", foreground)
         require(gui.IsWindow(panel) and bool(gui.IsWindowVisible(panel)) == visible, action)
         monitor.check(action, panel, bounds if visible else None)
         require(foreground == expected, f"Foreground changed during {action}")
 
-    root = tk.Tk()
-    try:
-        app = Overlay(root, BUILD, hook, position_path=proof / "position.txt")
+    app = Overlay(BUILD, hook, position_path=proof / "position.txt")
+    panel = expected = None
+
+    def journey():
+        nonlocal panel, expected, bounds, recording
         panel = hook.panel
-        monitor.place("Hidden panel", panel)
-        root.update()
-        with game_window(monitor, area) as game:
+        with active_game(monitor, area) as game:
             if game:
+                recording.allowed = game
                 require(recording.game() == window_pid(game), "Generated game is not foreground")
                 require(recording.client(panel) == area, f"Expected game client {area}")
                 expected = game
@@ -167,7 +203,7 @@ def replay(proof, monitor, restart=False):
             bounds = placed(resized)
             check("Move and resize", True)
             screenshot(app, proof / "resized.png")
-            click_close(app)
+            app.window.evaluate_js("document.getElementById('hide').click()")
             check("Red X", False)
             press(F9)
             check("F9 after red X", True)
@@ -176,17 +212,30 @@ def replay(proof, monitor, restart=False):
             if not game:
                 print("PASS recorded bounds, external foreground preserved")
                 return False
-            app.question.event_generate("<Button-1>", x=10, y=10)
-            root.update()
-            print("Question click foreground", gui.GetForegroundWindow())
-            monitor.check("Question click", panel, bounds)
-            require(gui.GetForegroundWindow() == panel, "Question field did not take focus")
-            gui.SetForegroundWindow(game)
+            x, y = app.window.evaluate_js("const r = document.getElementById('question').getBoundingClientRect(); [r.x+15,r.y+10]")
+            from System import Action
+            import win32process
+            # DevTools clicks don't grant foreground rights. Share input only between our two test windows.
+            owner = win32process.GetWindowThreadProcessId(panel)[0]
+            target = win32process.GetWindowThreadProcessId(game)[0]
+            win32process.AttachThreadInput(owner, target, True)
+            try:
+                mouse(app, "mousePressed", x, y)
+                mouse(app, "mouseReleased", x, y)
+                wait(lambda: gui.GetForegroundWindow() == panel, "Question field focus", 3)
+                print("Question click foreground", gui.GetForegroundWindow())
+                monitor.check("Question click", panel, bounds)
+                require(app.window.evaluate_js("document.activeElement.id === 'question'"), "Wrong input")
+                send_input(app, "insertText", text="Which belt?")
+                require(app.window.evaluate_js("document.querySelector('#question').value === 'Which belt?'"),
+                        "Question field did not accept text")
+                app.window.native.Invoke(Action(lambda: gui.SetForegroundWindow(game)))
+            finally:
+                win32process.AttachThreadInput(owner, target, False)
             print("PASS generated game retained focus until question click")
             return True
-    finally:
-        if hook.panel is None or gui.IsWindow(hook.panel):
-            root.destroy()
+
+    return drive(app, monitor, journey)
 
 
 def drive(proof, log):
@@ -219,9 +268,9 @@ def drive(proof, log):
             print("verified-unreachable: no Explorer taskbar for shortcut, relaunch and tray Quit")
             return 2
 
-        from desktop import check_desktop
         subprocess.run(doctor, stdout=log, stderr=log, check=True)
-        check_desktop(BUILD, monitor)
+        # Explorer automation needs a fresh COM apartment after WebView2 exits.
+        subprocess.run([sys.executable, "-uB", __file__, "--desktop"], stdout=log, stderr=log, check=True)
     if not generated:
         print("PARTIAL: generated game activation and question focus unavailable")
         return 2
@@ -230,6 +279,13 @@ def drive(proof, log):
 
 
 def main():
+    if sys.argv[1:2] == ["--desktop"]:
+        from desktop import check_desktop
+        from verify_screen import verification_monitor
+        with verification_monitor() as monitor:
+            check_desktop(BUILD, monitor)
+        return 0
+
     if sys.argv[1:2] == ["--restart"]:
         from verify_screen import verification_monitor
         with verification_monitor() as monitor:

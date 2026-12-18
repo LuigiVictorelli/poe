@@ -1,5 +1,3 @@
-"""A notification icon owned by a hidden window on Tk's UI thread."""
-
 from contextlib import contextmanager
 import ctypes as c
 from ctypes import wintypes as w

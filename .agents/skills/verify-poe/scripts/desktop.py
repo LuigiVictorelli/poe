@@ -89,7 +89,7 @@ def window(pid, kind, title=None):
     matches = []
 
     def collect(hwnd, _):
-        if window_pid(hwnd) == pid and gui.GetClassName(hwnd) == kind:
+        if window_pid(hwnd) == pid and gui.GetClassName(hwnd).startswith(kind):
             if title is None or gui.GetWindowText(hwnd) == title:
                 matches.append(hwnd)
 
@@ -135,6 +135,7 @@ def tray_quit(pid, tip, monitor):
         monitor.check("Tray Quit menu", menu)
         print("Menu PID", pid, quit_item.CurrentName)
         invoke(quit_item)
+        wait("Quit menu to close", lambda: not gui.IsWindowVisible(menu))
     finally:
         if opened:
             for _ in range(2):
@@ -168,14 +169,23 @@ def check_desktop(build, monitor):
         y = (monitor.top + monitor.bottom) // 2
         (temp / "sitecustomize.py").write_text(
             "import hotkey\n"
-            "from verify_screen import position_shortcut_popups\n"
+            "import webview\n"
+            "from verify_screen import position_shortcut_popups, Monitor\n"
+            f"monitor = {monitor!r}\n"
+            "create = webview.create_window\n"
+            "def create_on_monitor(*args, **options):\n"
+            "    options.update(x=monitor.left, y=monitor.top)\n"
+            "    window = create(*args, **options)\n"
+            "    window.events.before_show += lambda: monitor.place('Shortcut', window.native.Handle.ToInt64())\n"
+            "    return window\n"
+            "webview.create_window = create_on_monitor\n"
             f"hotkey.CopyHook.instance_name = {name!r}\n"
             "hotkey.is_game = lambda handle: False\n"
             f"position_shortcut_popups({x}, {y})\n", encoding="utf-8")
         path = os.pathsep.join([folder, str(Path.cwd())])
         with patch.dict(os.environ, PYTHONPATH=path), launch(link) as pid:
             tray = wait("tray owner", lambda: window(pid, "Static", "Gear Check"))
-            panel = wait("hidden panel", lambda: window(pid, "TkTopLevel", "PoE2  |  Gear check"))
+            panel = wait("hidden panel", lambda: window(pid, "WindowsForms10.Window", "PoE2  |  Gear check"))
             print("Panel", panel, "tray owner", tray, "mutex", name)
             if gui.IsWindowVisible(panel) or not listener(name):
                 raise RuntimeError("Expected a hidden panel and active listener")

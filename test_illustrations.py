@@ -2,7 +2,7 @@ from concurrent.futures import Future
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from build_session import Settings
 from illustrations import Illustrations
@@ -47,13 +47,11 @@ class TurnArtwork(unittest.TestCase):
         self.turn("Plate Belt", "Unverified", identified=False)
         self.assertEqual(list(self.requests)[-1], ("Plate Belt", "base"))
 
-    @patch("illustrations.tk.PhotoImage")
-    def test_late_image_stays_on_its_original_turn(self, photo):
+    def test_late_image_stays_on_its_original_turn(self):
         earlier = self.turn("Plate Belt")
         latest = self.turn("Breach Ring")
         self.requests["Plate Belt", "base"].set_result(Mock(png=b"image", url="page"))
         self.assertFalse(self.art.poll(latest))
-        photo.assert_not_called()
         self.assertTrue(self.art.poll(earlier))
         self.assertIsNone(latest["icons"]["item"].image)
-        self.assertIs(earlier["icons"]["item"].image, photo.return_value)
+        self.assertEqual(earlier["icons"]["item"].image, "data:image/png;base64,aW1hZ2U=")

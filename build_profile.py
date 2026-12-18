@@ -202,7 +202,7 @@ def resolve_skill(skills, name, *, main=False):
 
 
 def check_selection(profile, selection):
-    """Check an already validated profile against this snapshot, without touching disk or Tk."""
+    """Check an already validated profile against this snapshot, without touching disk or the UI."""
     active = saved_names(selection)
     expected = class_names(profile["character"])
     if any(name_key(a or "") != name_key(b or "") for a, b in zip(active, expected)):

@@ -1,10 +1,10 @@
 # Gear Check | PoE2 build and equipment contract
 
-**Proposed v1 · 17 December 2026 · Windows, Tkinter, PoB2 v0.26.0**
+**Proposed v1 · 17 December 2026 · Windows, WebView2, PoB2 v0.26.0**
 
 For each compatible slot, answer three questions. Can I equip this item? What would it change for my build right now? Is it worth keeping to craft? A copied belt can improve survivability and still break continuous casting. Show that reason before the stat table.
 
-[Questionnaire](#in-overlay-questionnaire) · [Live stage](#live-stage) · [Breakpoints](#gear-breakpoints) · [Builds](#build-coverage) · [Judge](#hybrid-judge) · [Artwork](#item-artwork) · [Schema and examples](#portable-profile) · [Checks](#acceptance-checks)
+[Build setup](#build-setup) · [Live stage](#live-stage) · [Breakpoints](#gear-breakpoints) · [Builds](#build-coverage) · [Judge](#hybrid-judge) · [Artwork](#item-artwork) · [Schema and examples](#portable-profile) · [Checks](#acceptance-checks)
 
 ## Ownership
 
@@ -16,48 +16,33 @@ For each compatible slot, answer three questions. Can I equip this item? What wo
 | Local judge | Gates, score, evidence, confidence and craft potential | Complete the comparison offline. An optional model interprets verified tradeoffs on request. |
 | poe2wiki | Optional inventory image | Art can fail independently. It supplies no stats. |
 
-Keep one overlay instance, one Tk root and one event loop. [Overlay.tick and render](../overlay.py) already accept copies and poll workers. [chat.py](../chat.py) invokes [compare.py](../compare.py) and the existing Codex CLI in short-lived processes. [compare.lua](../compare.lua) collects PoB2 tooltip comparisons. Keep that boundary. Add no server, WebView, background service, game input, memory access, hands-off gear sync or positioning changes.
+One frameless WebView2 window displays the local page. [Overlay.tick](../overlay.py) polls workers and handles copies on the Windows message loop. [chat.py](../chat.py) runs [compare.py](../compare.py) and the optional Codex CLI in short-lived processes. JSON Schema validation and wiki image decoding run off the UI thread.
 
-For a future implementation, use the standard library for log and HTTP work. Load `jsonschema` 4.x for v1 validation and Pillow only for opt-in art decoding. Keep both off the Tk thread. If unavailable, offer saved-build-only mode or placeholder art, respectively. `requests` is for the diagnostic probe only.
-
-Keep the visible third-party notice and [GGG overlay rules][policy]. Explain local log use before enabling it. Keep one fresh clipboard read per manual Ctrl+C in the game. A log event never initiates a comparison, network request or game action.
+Keep the visible third-party notice and [GGG overlay rules][policy]. Each manual Ctrl+C in the game permits one fresh clipboard read. Level and zone events can refresh live gear. They never initiate a comparison or send game input.
 
 This contract targets checkout `2393995`. The comparison interfaces also exist in `98d12d7`, which adds a reusable engine. The research baseline is [GGG's 1.0 release][patch], its [six-act campaign][release] and the [engine pinned by this checkout][pin]. Sources below distinguish GGG's game text and data, sometimes mirrored by PoE2DB or exported in PoB2, from PoB2 calculations. Stage cutoffs, scores, floors in examples and time limits are product choices. Recheck the data and replay the examples on a patch change.
 
-## In-overlay questionnaire
+## Build setup
 
-**F9** opens the existing panel. A missing profile shows **Set up build**, **Import JSON** and **Use saved build only** above the transcript. The last option keeps today's local comparison available. With a profile, **Build** opens **Edit**, **Import JSON**, **Export JSON** and **Local settings**. Never open the form on a copy.
+**F9** opens Gear Check. **Set up build** asks **Which skill do you use most?** and **What matters most to you?**. A copy works with or without a profile. The user can change saved choices with **Edit build**.
 
-Replace the transcript and Ask field in place with a scrollable Tk frame. Keep the header, scale, close button and fixed **Back**, **Next**, **Cancel** row. Show the step number and title. Use inline radio buttons, checkboxes, entries and expandable lists. Lists must work inside the non-activating panel. A deliberate click requests focus through the same path as `Panel.type_question`. A copy, a log update or an image callback cannot take focus.
+The active save supplies the class, ascendancy, weapon set and enabled skills. Resolve the chosen skill by name or unique gem alias, then use the group and effect IDs to recalculate that skill in memory for setup, activation and swaps. Never choose a duplicate by list order. A later mismatch gives **REVIEW**.
 
-| Step and exact prompt | Controls, defaults and branches | Profile fields |
-| --- | --- | --- |
-| 1. **Who are you building?** | Start with the active save. Choose one class from the roster below. Show only its ascendancies plus **Not ascended** (`null`). Under Witch, show **Abyssal Lich** as a Lich variant. **Other class or ascendancy** reveals typed class and optional ascendancy. A class change clears the old ascendancy. | `version` = 1, `character`. Use `class` and `ascendancy` for known pairs. Use `custom_class` and `custom_ascendancy` for an unknown label. |
-| 2. **Which skill and weapon set should win?** | Preselect the saved main skill and numbered set. List enabled skills for that set. **Other** accepts a skill name. Show set 3 only when the save exposes it. Ask **How does it deal damage?** Select one or more delivery tags and any damage types after conversion. Leave damage empty for a pure support. | `skill`, `weapon_set`, `delivery`, `damage` |
-| 3. **Which result describes your damage?** | Choose **Selected skill**, **Hit only**, **One minion**, **Full rotation** or **Utility only**. Suggest minion for a minion or companion, full for mixed sources or triggers, utility for support alone, otherwise selected skill. Show the PoB2 source. Warn when it is missing. Never auto-enable skills. | `metric` = `player`, `hit`, `minion`, `full` or `utility`, respectively |
-| 4. **What must keep working?** | Check additional skills and slots to protect. Lock an empty slot to keep it empty. Suggest enabled persistent skills, initially unchecked. The main skill is always protected. Ask **How much Spirit must stay free after reservations?** **Report only** stores `null`. **Keep reservations** defaults to 0. **Save room for another skill** asks for its extra Spirit cost. | `protected_skills`, `locked_slots`, `spare_spirit` |
-| 5. **How do you pay for the skill?** | Ask separately for mana and Life. Show the saved per-use and per-second costs. Suggest **No spend** for a verified zero, otherwise require a choice. **No spend** stores `null`. **Regeneration** asks for a buffer. **Burst** adds seconds, default 3. **Conditional** adds one source, leech, flask, on hit or other. Buffers default to 0. Explain that a Life payment must leave at least 1 Life. | `mana` and `life` separately. Use `mode` and `keep` plus only the branch's `seconds` or `source`. |
-| 6. **What keeps you alive?** | Select at least one defence layer. Show matching stats beside it. Ask for elemental and chaos floors independently. **Stage guide** is soft and selected by default. **At cap** and **At least X%** are hard. **Advanced** offers minimum net movement percentage and minimum survivable hits by damage type. Blank means no hard limit. | `defences`, `limits.elemental`, `limits.chaos`, `limits.speed_pct` (`null` if blank), `limits.max_hit` (omit blank types) |
-| 7. **What matters most?** | Choose balanced (default), damage, defence or speed. Choose **If live context is missing** from the stage table or **Use saved level** (`null`, default). **Show crafting options** reveals ordered targets with **Up** and **Down** controls. Off writes `[]`. | `focus`, `fallback_stage`, `craft` |
-| 8. **Review this build** | Show active save, differences from the draft, skill, set, stage source, protected floors, conditional assumptions and missing evidence. **Edit** returns to the relevant step. **Save build** validates, writes and returns to the transcript. Show **Saved for next copy**. | The complete [v1 object](#portable-profile) |
-
-The schema defines the option sets and numeric bounds. Collect at least one delivery tag. Picking **Show crafting options** requires at least one target. Start from the active profile on **Edit**. For new builds use confirmed save data where available. Require an explicit choice for anything the save cannot supply. Render `es` as Energy Shield and `dot` as damage over time. Trim and normalize typed labels to Unicode NFC. Compare normalized labels case-insensitively, preserve the saved spelling and reject duplicate names. Map an unascended save to null. Known names must use the roster pairing, even on the custom path. An unknown custom pair remains usable when the engine identifies the same build. Resolve `skill` and protected names against enabled groups in the specified set. Accept the English gem or granted skill name only if it resolves uniquely. Use the group and active effect IDs in the comparison. Never choose the first same-named gem. A different active set, main group or class blocks activation. Show **Update the active selection in PoB2 and save**, then recheck. A later mismatch gives **REVIEW**.
+Use the calculated skill flags, damage components, costs and defensive stats for defaults. Choose an available damage measure. A skill with no measured damage can use utility scoring. **Advanced** exposes delivery, damage, other protected skills, locked slots, Spirit, recovery assumptions, defensive limits, fallback progress and ordered crafting goals. The schema defines the options and numeric bounds. Preserve the saved spelling of names and reject duplicate names after normalization.
 
 **Slot identity.** Store [PoB2 slot names][slots], never the display label. The two hand slots are `Weapon 1` and `Weapon 2` in set 1. [PoB2 appends][suffix] ` Swap` in set 2 and ` Set 3` in set 3. The schema rejects labels for the wrong set. Other slots use the shared names in the schema. Show only slots present in the active configuration. On a set change clear hand locks and recheck shared locks. Reject unknown names. A valid but missing slot, such as Ring 3 on a two-ring build, blocks activation until resolved. A lock protects its current occupancy, including an empty hand.
 
 ### Navigation and saving
 
-Tab and Shift+Tab move focus. Space selects. Enter advances a valid step and saves only on the focused final button. Focus the first error and explain the range or missing choice inline. Back preserves answers. Changing an earlier branch clears hidden values and rechecks dependent choices. A set or skill change rechecks payment, metric, skills and locks.
-
-Escape or Cancel offers **Discard draft** and **Keep editing** if dirty. F9, close and loss of game focus hide the form and retain its in-memory draft. Quit discards it. New copies still use the last saved profile. Show a pending-result count without replacing the draft.
+**Save build** validates against a fresh calculation. Changing a skill refreshes its costs, damage and available protections. **Cancel** offers **Discard changes** and **Keep editing** for a changed draft. Hiding the window retains the draft. Quit discards it. A fresh copy uses the last saved profile and shows a notice without replacing the draft.
 
 Store the file at `%LOCALAPPDATA%\poe\profiles\<build-key>\build_profile.json`. The build key is the full SHA-256 hex digest of the UTF-8 `normcase(realpath(save_path))` on Windows. Updating the same save keeps the profile. A moved save starts unbound. Use owned file pickers for import and export, suspend the panel's hide-on-blur only for its own picker and resume on return. Preserve the overlay's paste restrictions.
 
-Import reads one UTF-8 JSON object up to 64 KiB. Reject duplicate keys, non-finite numbers, invalid text, unknown versions or fields and schema failures before changing state. Show the failing field and keep the old profile. Schema validation precedes the name, pairing and save checks above. A valid import opens step 8 as a draft. Show any save mismatch and require a compatible selection before activation. Export writes the last saved profile only, with overwrite confirmation. Never export a draft or local settings.
+Import reads one UTF-8 JSON object up to 64 KiB. Reject duplicate keys, non-finite numbers, invalid text, unknown versions or fields and schema failures before changing state. Show the failing field and keep the old profile. Schema validation precedes the name, pairing and save checks above. A valid import opens as a draft. Show any save mismatch and require a compatible selection before activation. Export writes the last saved profile only, with overwrite confirmation. Never export a draft or local settings.
 
-Write a validated temporary file beside the destination, flush, sync, close and replace atomically. On failure retain the prior file and draft. A corrupt file at startup offers **Repair** or **Use saved build only**. Do not overwrite it automatically. Resolve defaults before save. An unsupported version requires an explicit migration or a new draft.
+Write a validated temporary file beside the destination, flush, sync, close and replace atomically. On failure retain the prior file and draft. A corrupt file at startup offers **Repair** and still allows basic comparisons. Do not overwrite it automatically. Resolve defaults before save. An unsupported version requires an explicit migration or a new draft.
 
-**Local settings** contains independent switches for **Use Client.txt** and **Load wiki art**, both off until opted in. Explain what leaves the device. A shared profile cannot grant either permission. Codex remains a separate, explicit action.
+**Settings** contains independent switches for **Use Client.txt** and **Load wiki art**, both off until opted in. Explain what leaves the device. A shared profile cannot grant either permission. Codex remains a separate, explicit action.
 
 ## Live stage
 
@@ -169,7 +154,7 @@ At item level 65 an eligible rare boot with two prefixes, three suffixes and no 
 
 ## Build coverage
 
-Use [GGG's class roster][classes] and the [1.0 passive tree][tree]. The pin has ten classes and 26 regular ascendancies plus the switchable Abyssal Lich variant. Before ascending, route solely by the answers and save. Any class can take any questionnaire route. A name suggests a question. Only an allocated node, equipped item or enabled skill establishes a mechanic.
+Use [GGG's class roster][classes] and the [1.0 passive tree][tree]. The pin has ten classes and 26 regular ascendancies plus the switchable Abyssal Lich variant. Before ascending, route solely by the answers and save. Any class can take any setup path. A name suggests a question. Only an allocated node, equipped item or enabled skill establishes a mechanic.
 
 ### What changes as the build develops
 
@@ -313,7 +298,7 @@ If wiki art is enabled, request only the canonical English unique or base title.
 3. Match `File:<canonical title> inventory icon.png` exactly among the page's files. A vetted override may supply the filename for [wiki template exceptions][template]. Never select the first image. The live `pageimages` query returned an unrecognized-property warning. Goldrim's first inventory file was Felt Cap. Use [`prop=imageinfo`][imageinfo] with `iiprop=url|mime|size|sha1` on the matched file. The API supplies the URL, including its hash directories.
 4. Accept only HTTPS on `www.poe2wiki.net` under `/images/`, with no credentials, alternate port or HTTP redirects. Set a two-second per-request timeout and a six-second overall deadline. Stream at most 1 MiB per response. Require 200, PNG content type and signature, declared byte count, matching SHA-1, dimensions up to 1024 by 1024 and successful decode. A checksum checks consistency with metadata. Reject an HTML challenge even on HTTP 200.
 5. Use one bounded background queue. Coalesce identical requests. Key the disk cache by a hash of site, language, normalized title, variant and resolver version. Store the file identity and checksum. Use atomic writes, a seven-day positive lifetime, a one-hour miss lifetime and a 32 MiB least-recently-used limit. Discard corrupt entries. Respect `Retry-After` on 429. Network failures, timeouts and API errors leave the placeholder or last validated image. Retry only on a later request after backoff.
-6. Return validated PNG bytes to the Tk thread. Build and retain a `PhotoImage` there, fit it proportionally into the existing art box and release it when the turn expires. Check turn, slot and item identity before painting. Quit cancels pending work. No image result changes the grade or keyboard focus.
+6. Render validated PNG bytes as data URLs in the matching comparison. Release images when the turn expires. Quit cancels pending work. No image result changes the grade or keyboard focus.
 
 ### Live probe
 
@@ -655,7 +640,7 @@ REJECTED 11
 
 | Date | Decision | Evidence and consequence |
 | --- | --- | --- |
-| 2026-12-17 | Keep one Tkinter panel and portable intent | The [current overlay](../overlay.py) already manages focus and workers. A shared profile never selects a log file or enables networking. |
+| 2026-12-17 | Keep one overlay and portable intent | The [current overlay](../overlay.py) already manages focus and workers. A shared profile never selects a log file or enables networking. |
 | 2026-12-17 | Prefer matched log events and the pinned area registry | The observed client emits generated areas and named levels separately. Ignore other names. Retain the confirmed level across town visits. Clear unmapped combat areas and reset on session boundaries. |
 | 2026-12-17 | Bind checks to the active mechanics | [The tree][tree] has alternate slots, resource conversions and a Lich replacement. Class-wide stat weights would miss those cases. |
 | 2026-12-17 | Use signed Spirit and explicit sustain policies | The same belt reverses the mana result in [the verifier](../verify.py). Clamped reservations can conceal an existing deficit. |

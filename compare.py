@@ -112,11 +112,11 @@ def _load_script(stack, runtime, script):
     return lua, state
 
 
-def _call_comparison(lua, state, xml, item):
-    for value in (xml, item):
+def _call_comparison(lua, state, *args):
+    for value in args:
         data = value.encode("utf-8")
         lua.lua_pushlstring(state, data, len(data))
-    _check_lua(lua, state, lua.lua_pcall(state, 2, 1, 0))
+    _check_lua(lua, state, lua.lua_pcall(state, len(args), 1, 0))
     return json.loads(lua.lua_tolstring(state, -1, None))
 
 
@@ -125,6 +125,16 @@ def run_pob(xml, item, *, script=ROOT / "compare.lua"):
     with chdir(engine / "src"), ExitStack() as stack:
         lua, state = _load_script(stack, engine / "runtime", script)
         return _call_comparison(lua, state, xml, item)
+
+
+def _requested_skill(selection, name):
+    from build_profile import resolve_skill, skills_for_set
+
+    skills = skills_for_set(selection, selection["weapon_set"])
+    try:
+        return resolve_skill(skills, name, main=True)
+    except ValueError:
+        return resolve_skill(skills, name)
 
 
 class Engine:
@@ -152,19 +162,33 @@ class Engine:
             self._state = None
             self._resources.close()
 
-    def run(self, xml, item):
+    def _run(self, *args):
         if self._state is None:
             raise RuntimeError("Engine is not open.")
         lua, state = self._lua, self._state
         with chdir(self._src):
             try:
                 lua.lua_pushvalue(state, 1)
-                return _call_comparison(lua, state, xml, item)
+                return _call_comparison(lua, state, *args)
             finally:
                 lua.lua_settop(state, 1)
 
-    def compare(self, xml, item):
-        return score(self.run(xml, item))
+    def run(self, xml, item, *, skill=None):
+        if skill is None:
+            return self._run(xml, item)
+        saved = self._run(xml, "")
+        try:
+            target = _requested_skill(saved, skill)
+        except ValueError:
+            if not item:
+                raise
+            return self._run(xml, item)
+        if target["main"]:
+            return self._run(xml, item) if item else saved
+        return self._run(xml, item, str(target["group"]), target["effect"])
+
+    def compare(self, xml, item, *, skill=None):
+        return score(self.run(xml, item, skill=skill))
 
 
 def available(before, after, key):
@@ -315,6 +339,7 @@ def main():
     parser.add_argument("item", type=Path, metavar="ITEM", nargs="?", help="UTF-8 item file (default: stdin)")
     parser.add_argument("--json", action="store_true", help="print JSON including the tooltip")
     parser.add_argument("--selection", action="store_true", help="inspect the active PoB2 build without a swap")
+    parser.add_argument("--skill", help=argparse.SUPPRESS)
     parser.add_argument("--fingerprint", help=argparse.SUPPRESS)
     parser.add_argument("--tooltip", action="store_true", help="also show the complete PoB2 tooltip")
     args = parser.parse_intermixed_args()
@@ -322,7 +347,11 @@ def main():
         xml = read_build(args.build)
         if args.fingerprint and hashlib.sha256(xml.encode()).hexdigest() != args.fingerprint:
             raise ValueError("Save changed. Copy the item again.")
-        result = run_pob(xml, "") if args.selection else score(run_pob(xml, read_item(args.item)))
+        item = "" if args.selection else read_item(args.item)
+        with Engine() as engine:
+            result = engine.run(xml, item, skill=args.skill)
+        if not args.selection:
+            score(result)
         if args.json or args.selection:
             print(json.dumps(result, indent=2))
         else:

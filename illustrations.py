@@ -1,8 +1,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import tkinter as tk
-import webbrowser
+from base64 import b64encode
 
 from artwork import Artwork
 
@@ -12,16 +11,8 @@ class Icon:
     title: str
     variant: str
     future: object
-    image: tk.PhotoImage | None = None
+    image: str | None = None
     url: str = ""
-
-    def paint(self, canvas, x, y, size):
-        if not self.image:
-            return
-        factor = (max(self.image.width(), self.image.height()) + size - 1) // size
-        photo = self.image.subsample(factor)
-        canvas.photos.append(photo)
-        canvas.create_image(x, y, image=photo)
 
 
 class Illustrations:
@@ -58,25 +49,13 @@ class Illustrations:
             try:
                 art = job.result()
                 if art:
-                    icon.image = tk.PhotoImage(data=art.png, format="png")
+                    icon.image = "data:image/png;base64," + b64encode(art.png).decode("ascii")
                     icon.url = art.url
                     changed = True
                 elif icon.variant == "unique":
                     base = turn["comparison"]["item_info"].get("base")
                     if base:
                         turn["icons"][key] = self.request(base, "base")
-            except (OSError, ValueError, tk.TclError, ImportError):
+            except (OSError, ValueError, ImportError):
                 continue
         return changed
-
-
-def attribution(view, icons):
-    for icon in icons.values():
-        if icon.image:
-            tag = "wiki_" + str(id(icon))
-            view.tag_configure(tag, underline=True)
-            view.tag_bind(tag, "<Button-1>", lambda _, url=icon.url: webbrowser.open(url))
-            view.insert("end", f"{icon.variant.title()} · {icon.title}", ("meta", tag))
-            view.insert("end", "   ", "meta")
-    if any(icon.image for icon in icons.values()):
-        view.insert("end", "poe2wiki · Art © GGG\n", "meta")

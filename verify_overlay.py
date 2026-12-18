@@ -6,13 +6,13 @@ from ctypes import wintypes as w
 import json
 from pathlib import Path
 import time
-import tkinter as tk
+from concurrent.futures import Future
 
 from PIL import ImageGrab
 
 from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
-from verify_screen import click_close, panel_bounds, verification_monitor
+from verify_screen import panel_bounds, physical_pixels, verification_monitor, window_rect
 
 
 class Recording:
@@ -43,50 +43,103 @@ class Recording:
         return 0
 
 
-def screenshot(overlay, path):
-    root = overlay.root
-    root.update()
-    root.after(250, root.quit)
-    root.mainloop()
-    image = ImageGrab.grab(window=int(root.frame(), 16))
-    view = overlay.transcript
-    left, top = view.winfo_x(), view.winfo_y()
-    transcript = image.crop((left, top, left + view.winfo_width(), top + view.winfo_height()))
-    low, high = transcript.convert("L").getextrema()
-    if high - low < 100:
-        raise RuntimeError("Empty chat screenshot")
+
+def drive(app, monitor, journey, *, listen=False):
+    result = Future()
+
+    def replay():
+        try:
+            with physical_pixels():
+                if not app.window.events.loaded.wait(30):
+                    raise RuntimeError("WebView2 did not load")
+                print("Renderer", app.window.gui.renderer)
+                assert app.window.gui.renderer == "edgechromium"
+                wait(lambda: app.window.evaluate_js("!!statusData"), "page ready")
+                monitor.check("Hidden window", app.hook.panel)
+                result.set_result(journey())
+        except BaseException as error:
+            result.set_exception(error)
+        finally:
+            app.quit()
+
+    app.run(replay=replay, monitor=monitor, listen=listen)
+    return result.result()
+
+
+def wait(predicate, label, timeout=65):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if predicate():
+            return
+        time.sleep(.05)
+    raise RuntimeError("Timed out waiting for " + label)
+
+
+def click(app, title):
+    script = """[...document.querySelectorAll('button,summary')].find(el =>
+        el.offsetWidth && !el.disabled && (el.getAttribute('aria-label') || el.innerText.trim().split('\\n')[0]) === %s)""" % json.dumps(title)
+    wait(lambda: app.window.evaluate_js("!!" + script), title, 10)
+    app.window.evaluate_js(script + ".click()")
+
+
+def send_input(app, method, **params):
+    from System import Action
+    native = app.window.native
+    call = None
+
+    def dispatch():
+        nonlocal call
+        call = native.webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Input." + method, json.dumps(params))
+
+    native.Invoke(Action(dispatch))
+    if not call.Wait(3000):
+        raise RuntimeError("WebView2 input timed out")
+
+
+def mouse(app, kind, x, y):
+    send_input(app, "dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1,
+               buttons=0 if kind == "mouseReleased" else 1)
+    time.sleep(.12)
+
+
+def drag(app, dx, dy, *, x=190, y=28, held=None):
+    ratio = app.window.evaluate_js("devicePixelRatio")
+    zoom = app.window.evaluate_js("innerWidth") / 536
+    mouse(app, "mousePressed", x * zoom, y * zoom)
+    mouse(app, "mouseMoved", x * zoom + dx / ratio, y * zoom + dy / ratio)
+    if held:
+        held()
+    mouse(app, "mouseReleased", x * zoom, y * zoom)
+
+
+def screenshot(app, path):
+    time.sleep(.8)
+    rect = window_rect(app.hook.panel)
+    with verification_monitor() as monitor:
+        monitor.check(path.name, app.hook.panel)
+    assert user.IsWindowVisible(app.panel.hwnd)
+    image = ImageGrab.grab(bbox=rect, all_screens=True)
+    assert image.size == app.panel.bounds[2:]
     image.save(path)
+    assert user.GetWindowLongW(app.panel.hwnd, -20) & 8, "Panel is not topmost"
+    assert len(image.getcolors(1000000)) > 150, "Blank WebView2 capture"
 
 
-def check_table(overlay):
-    view = overlay.transcript
-    for value in ("Effective Hit Pool", "+86", "+36", "-3.9"):
-        index = view.search(value, "1.0")
-        if not index or not view.bbox(index):
-            raise RuntimeError(f"{value} is outside the visible comparison")
+def check_table(app):
+    assert app.window.evaluate_js("""[...document.querySelectorAll('tbody tr')].length >= 5 &&
+        [...document.querySelectorAll('td')].every(el => el.scrollWidth <= el.clientWidth + 1) &&
+        document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth + 1""")
 
 
-def wait_for(overlay, expected, answers=0):
-    deadline = time.monotonic() + 110
-    while time.monotonic() < deadline:
-        overlay.root.update()
-        view = overlay.transcript
-        lines = []
-        for kind, value, _ in view.dump("1.0", "end", text=True, window=True):
-            if kind == "window":
-                header = view.nametowidget(value)
-                lines.extend(header.itemcget(i, "text") + "\n" for i in header.find_all()
-                             if header.type(i) == "text")
-            else:
-                lines.append(value)
-        visible = "".join(lines)
-        if visible.count("CODEX\n") == answers and all(word in visible.rsplit("CODEX\n", 1)[-1]
-                                                       for word in expected):
-            return visible
-        if "…" not in visible and ("YOU\n" in visible or "Ctrl+C" not in visible):
-            raise RuntimeError(visible)
-        time.sleep(0.02)
-    raise RuntimeError(f"Missing {expected} in {visible}")
+def wait_for(app, expected, answers=0):
+    def match():
+        nonlocal text
+        text = app.window.evaluate_js("document.body.innerText")
+        return all(value in text for value in expected) and sum("answer" in t for t in app.turns) >= answers
+
+    text = ""
+    wait(match, str(expected), timeout=110 if answers else 65)
+    return text
 
 
 def main():
@@ -109,19 +162,15 @@ def replay(args, monitor):
     print("Recorded clients", area, small)
     recording = Recording(area)
     hook = CopyHook(recording)
-    root = tk.Tk()
-    try:
-        overlay = Overlay(root, args.build, hook)
-        monitor.place("Hidden panel", hook.panel)
-        root.update()
+    overlay = Overlay(args.build, hook)
 
+    def journey():
         def key(vk, up=False):
             event = KeyEvent(vk, 0, 128 if up else 0, 0, 0)
             hook.callback(0, 0x101 if up else 0x100, c.addressof(event))
 
         def check(bounds):
-            root.after(120, root.quit)
-            root.mainloop()
+            time.sleep(.2)
             hwnd = overlay.panel.hwnd
             if user.GetForegroundWindow() == hwnd.value:
                 raise RuntimeError("Gear Check took focus")
@@ -148,7 +197,7 @@ def replay(args, monitor):
         check(None)
         recording.area = area
         check(bounds)
-        click_close(overlay)
+        overlay.window.evaluate_js("document.getElementById('hide').click()")
         check(None)
         toggle()
         check(bounds)
@@ -175,21 +224,20 @@ def replay(args, monitor):
         recording.area = area
         check(bounds)
         if args.chat:
-            overlay.question.insert(0, "Which belt wins? Include both names and the life gain in digits.")
-            overlay.send.invoke()
+            overlay.window.evaluate_js('document.querySelector("#question").value = ' + json.dumps("Which belt wins? Include both names and the life gain in digits.") +
+                                       '; document.querySelector("form").requestSubmit()')
             wait_for(overlay, ["Havoc Strap", "Onslaught Tether", "36"], answers=1)
             screenshot(overlay, folder / "chat.png")
-            overlay.question.insert(0, "Double the life gain you just gave me. Answer in digits.")
-            overlay.send.invoke()
+            overlay.window.evaluate_js('document.querySelector("#question").value = ' + json.dumps("Double the life gain you just gave me. Answer in digits.") +
+                                       '; document.querySelector("form").requestSubmit()')
             visible = wait_for(overlay, ["72"], answers=2)
             screenshot(overlay, folder / "follow-up.png")
         print(json.dumps(dict(build=str(args.build), reads=recording.reads, forwarded=recording.forwarded)))
         print(visible)
         if recording.reads != 1 or recording.forwarded != 23 or visible.count("BETTER") != 1:
             raise RuntimeError("Expected one read, twenty-three passed events and one verdict")
-    finally:
-        if hook.panel is None or user.IsWindow(w.HWND(hook.panel)):
-            root.destroy()
+
+    drive(overlay, monitor, journey)
 
 
 if __name__ == "__main__":
