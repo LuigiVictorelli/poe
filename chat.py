@@ -11,18 +11,28 @@ def run_hidden(command, **options):
     return subprocess.run(command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, **options)
 
 
-def compare_item(build, text, run=run_hidden, *, fingerprint=None):
+def compare_item(build, text, run=run_hidden, *, fingerprint=None, skill=None):
     lines = text.strip().splitlines()
     if not (len(lines) >= 4 and lines[0].startswith("Item Class: ")
             and lines[1].startswith("Rarity: ") and "--------" in lines):
         raise ValueError("Copy a full English item in PoE2.")
-    command = [sys.executable, Path(__file__).with_name("compare.py"), build, "--json"]
+    return run_comparison(build, run, text=text, fingerprint=fingerprint, skill=skill)
+
+
+def run_comparison(build, run, *, text=None, fingerprint=None, skill=None):
+    mode = "--selection" if text is None else "--json"
+    command = [sys.executable, Path(__file__).with_name("compare.py"), build, mode]
     if fingerprint:
         command.extend(["--fingerprint", fingerprint])
-    result = run(command, input=text.encode(), timeout=60, env={**os.environ, "PYTHONUTF8": "1"})
+    if skill is not None:
+        command.append(f"--skill={skill}")
+    result = run(command, input=text.encode() if text is not None else None,
+                 timeout=60, env={**os.environ, "PYTHONUTF8": "1"})
     if result.returncode:
         error = result.stderr.decode(errors="replace").partition("compare.py: error: ")[2]
-        raise ValueError(error.strip() or "PoB2 could not compare this item.")
+        fallback = ("Check the active skill and save in PoB2, then retry." if text is None
+                    else "PoB2 could not compare this item.")
+        raise ValueError(error.strip() or fallback)
     return json.loads(result.stdout)
 
 

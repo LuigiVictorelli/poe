@@ -1,12 +1,9 @@
 from dataclasses import dataclass
 import hashlib
 import json
-import os
-from pathlib import Path
-import sys
 import uuid
 
-from chat import compare_item
+from chat import compare_item, run_comparison
 from compare import read_build
 from live_build import write_atomic
 from progression import choose_stage
@@ -17,20 +14,15 @@ def fingerprint(build):
     return hashlib.sha256(read_build(build).encode()).hexdigest()
 
 
-def selection_for(build, run):
-    command = [sys.executable, Path(__file__).with_name("compare.py"), build, "--selection",
-               "--fingerprint", fingerprint(build)]
-    result = run(command, timeout=60, env={**os.environ, "PYTHONUTF8": "1"})
-    if result.returncode:
-        raise ValueError("Check the active skill and save in PoB2, then retry.")
-    return json.loads(result.stdout)
+def selection_for(build, run, skill=None):
+    return run_comparison(build, run, fingerprint=fingerprint(build), skill=skill)
 
 
 def activate(build, draft, run):
     from build_profile import check_selection, profile_path, save_profile, validate
 
     profile = validate(draft)
-    selection = selection_for(build, run)
+    selection = selection_for(build, run, profile["skill"])
     check_selection(profile, selection)
     save_profile(profile_path(build), profile)
     return profile, selection
@@ -87,7 +79,8 @@ class Copy:
         if self.revision is not None and self.revision != revision(build):
             raise ValueError("Save changed. Copy the item again.")
         digest = fingerprint(build)
-        result = compare_item(build, self.item, run, fingerprint=digest)
+        skill = self.profile["skill"] if self.profile else None
+        result = compare_item(build, self.item, run, fingerprint=digest, skill=skill)
         if digest != fingerprint(build):
             raise ValueError("Save changed. Copy the item again.")
         if self.profile:

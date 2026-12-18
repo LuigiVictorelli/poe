@@ -89,6 +89,61 @@ local function hasGrant(env, group)
     return true
 end
 
+local function skillProfile(skill, output)
+    local flags, types = skill.activeEffect.statSet.skillFlags, skill.skillTypes
+    local stats = skill.minion and output.Minion or output
+    local delivery, damage = {}, {}
+    local function positive(key)
+        return (stats[key] or 0) > 0
+    end
+    local function hitDamage(source, key)
+        -- PoB keeps per-type values for ailment calculations even on a fake hit.
+        return source and (source.AverageHit or 0) > 0 and (source[key] or 0) > 0
+    end
+    local ailments = {
+        Physical = positive("BleedDPS"), Fire = positive("IgniteDPS"), Chaos = positive("PoisonDPS"),
+    }
+    for _, element in ipairs({ "Physical", "Fire", "Cold", "Lightning", "Chaos" }) do
+        local hit = element .. "HitAverage"
+        if ailments[element] or positive(element .. "Dot") or hitDamage(stats, hit)
+            or hitDamage(stats.MainHand, hit) or hitDamage(stats.OffHand, hit) then
+            table.insert(damage, element:lower())
+        end
+    end
+
+    if types[SkillType.Companion] then
+        table.insert(delivery, "companion")
+    elseif skill.minion or types[SkillType.CreatesMinion] then
+        table.insert(delivery, "minion")
+    elseif flags.totem or types[SkillType.SummonsTotem] or types[SkillType.UsedByTotem] then
+        table.insert(delivery, "totem")
+    elseif flags.trap or types[SkillType.ThrowsTrap] then
+        table.insert(delivery, "trap")
+    elseif #damage == 0 and not types[SkillType.Damage] and not types[SkillType.DamageOverTime] then
+        table.insert(delivery, "support")
+    elseif types[SkillType.Attack] then
+        table.insert(delivery, "attack")
+    elseif types[SkillType.Spell] then
+        table.insert(delivery, "spell")
+    end
+    if flags.triggered or types[SkillType.Triggered] or types[SkillType.Triggers] then
+        table.insert(delivery, "trigger")
+    end
+    if ailments.Physical or ailments.Fire or ailments.Chaos then
+        table.insert(delivery, "ailment")
+    end
+    if types[SkillType.DamageOverTime] or positive("TotalDot") then
+        table.insert(delivery, "dot")
+    end
+    if types[SkillType.Shapeshift] then
+        table.insert(delivery, "shapeshift")
+    end
+    if #delivery == 0 then
+        table.insert(delivery, "other")
+    end
+    return delivery, damage
+end
+
 local function enabledSkills(env)
     local groupIds, skills = {}, {}
     for index, group in ipairs(build.skillsTab.socketGroupList) do
@@ -109,14 +164,18 @@ local function enabledSkills(env)
             end
             local minion = skill.minion
             local attack = minion and minion.mainSkill and minion.mainSkill.activeEffect
-            table.insert(skills, {
+            local entry = {
                 name = name, aliases = aliases, effect = effect.id, group = groupIds[group],
                 set = group.usingSkillSet, count = gem.count or 1, main = skill == env.player.mainSkill,
                 spirit_reserved = finite(skill.skillData.SpiritReservedBase),
                 full_dps = not not group.includeInFullDPS,
                 minion = minion and minion.minionData and minion.minionData.name,
                 minion_effect = attack and attack.grantedEffect.id,
-            })
+            }
+            if entry.main then
+                entry.delivery, entry.damage = skillProfile(skill, env.player.output)
+            end
+            table.insert(skills, entry)
         end
     end
     return skills
@@ -310,8 +369,29 @@ local function itemInfo(item, raw)
     return info
 end
 
+local function selectSkill(groupIndex, effectId)
+    local group = build.skillsTab.socketGroupList[groupIndex]
+    local weaponSet = build.calcsTab.mainEnv.weaponSet
+    for index, skill in ipairs(group.displaySkillList) do
+        if skill.activeEffect.grantedEffect.id == effectId then
+            build.mainSocketGroup = groupIndex
+            group.mainActiveSkill = index
+            build.buildFlag = true
+            runCallback("OnFrame")
+            local env = build.calcsTab.mainEnv
+            local main = env.player.mainSkill
+            if env.weaponSet == weaponSet and main.socketGroup == group
+                and main.activeEffect.grantedEffect.id == effectId then
+                return
+            end
+            break
+        end
+    end
+    error("PoB2 could not select that skill in the active weapon set.", 0)
+end
+
 local loadedXml = nil
-local function compare(xml, raw)
+local function compare(xml, raw, groupIndex, effectId)
     __mainObject__.promptMsg = nil
     if xml ~= loadedXml then
         if GlobalCache and GlobalCache.cachedData then
@@ -328,12 +408,18 @@ local function compare(xml, raw)
         end
     end
 
+    if groupIndex then
+        loadedXml = nil
+        selectSkill(tonumber(groupIndex), effectId)
+    end
     local mainSkill = build.calcsTab.mainEnv.player.mainSkill
     local effect = mainSkill and mainSkill.activeEffect
     if not (effect and effect.grantedEffect and effect.grantedEffect.name) then
         error("Select a main skill in PoB2 and save the build first.", 0)
     end
-    loadedXml = xml
+    if not groupIndex then
+        loadedXml = xml
+    end
     local selected = selection(build.calcsTab.mainEnv)
     if raw == "" then
         return json.encode(selected)
@@ -589,8 +675,7 @@ local function compare(xml, raw)
     })
 end
 
-local xml, raw = ...
-if xml ~= nil then
-    return compare(xml, raw)
+if ... then
+    return compare(...)
 end
 return compare
