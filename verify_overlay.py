@@ -1,14 +1,17 @@
 """Replay a recorded item at the hook callback without sending keys or using the clipboard."""
 
 import argparse
+import atexit
+from concurrent.futures import Future
 import ctypes as c
 from ctypes import wintypes as w
+import gc
 import json
 from pathlib import Path
+from threading import Event
 import time
-from concurrent.futures import Future
 
-from PIL import ImageGrab
+from PIL import ImageGrab, ImageOps
 
 from hotkey import CopyHook, F9, KeyEvent, user
 from overlay import Overlay
@@ -43,6 +46,12 @@ class Recording:
         return 0
 
 
+def freeze_imports():
+    # Keep imported modules out of Python.NET's repeated full collections at shutdown.
+    gc.collect()
+    gc.freeze()
+    atexit.register(gc.unfreeze)  # Python.NET registers unload later, so it runs first.
+
 
 def drive(app, monitor, journey, *, listen=False):
     result = Future()
@@ -71,8 +80,24 @@ def wait(predicate, label, timeout=65):
     while time.monotonic() < until:
         if predicate():
             return
-        time.sleep(.05)
+        time.sleep(.01)
     raise RuntimeError("Timed out waiting for " + label)
+
+
+def wait_panel(panel, bounds, label):
+    def positioned():
+        return (bool(user.IsWindowVisible(w.HWND(panel))) == bool(bounds)
+                and (bounds is None or window_rect(panel) == bounds))
+
+    wait(positioned, f"{label} at {bounds}", 3)
+    time.sleep(.035)  # Check stability across the next 30 ms panel sync.
+
+
+def wait_promise(app, expression):
+    done = Future()
+    app.window.evaluate_js(f"({expression}).then(() => true)", done.set_result)
+    if done.result(timeout=3) is not True:
+        raise RuntimeError(f"WebView2 rejected {expression}")
 
 
 def click(app, title):
@@ -99,7 +124,19 @@ def send_input(app, method, **params):
 def mouse(app, kind, x, y):
     send_input(app, "dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1,
                buttons=0 if kind == "mouseReleased" else 1)
-    time.sleep(.12)
+    wait_promise(app, "queue")
+    wait(app.events.empty, kind, 3)
+    tick = Event()
+
+    def synced(sender, event):
+        tick.set()
+
+    app.timer.Tick += synced
+    try:
+        if not tick.wait(3):
+            raise RuntimeError(f"No UI tick after {kind}")
+    finally:
+        app.timer.Tick -= synced
 
 
 def drag(app, dx, dy, *, x=190, y=28, held=None):
@@ -113,18 +150,29 @@ def drag(app, dx, dy, *, x=190, y=28, held=None):
 
 
 def screenshot(app, path):
-    time.sleep(.8)
-    rect = window_rect(app.hook.panel)
+    wait_promise(app, """Promise.allSettled(document.getAnimations().map(a => a.finished))
+        .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))""")
+    c.OleDLL("dwmapi").DwmFlush()
     with verification_monitor() as monitor:
-        monitor.check(path.name, app.hook.panel)
-    assert user.IsWindowVisible(app.panel.hwnd)
-    image = ImageGrab.grab(bbox=rect, all_screens=True)
+        until = time.monotonic() + 3
+        while True:
+            rect = window_rect(app.hook.panel)
+            monitor.check(path.name, app.hook.panel)
+            assert user.IsWindowVisible(app.panel.hwnd)
+            style = user.GetWindowLongW(app.panel.hwnd, -20)
+            assert style & 8, "Panel is not topmost"
+            assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
+            image = ImageGrab.grab(bbox=rect, all_screens=True)
+            # The rounded window border alone can contain hundreds of desktop colors.
+            painted = (image.size == app.panel.bounds[2:]
+                       and ImageOps.crop(image, border=8).getcolors(150) is None)
+            if painted or time.monotonic() >= until:
+                break
+            time.sleep(.02)
     assert image.size == app.panel.bounds[2:]
     image.save(path)
-    style = user.GetWindowLongW(app.panel.hwnd, -20)
-    assert style & 8, "Panel is not topmost"
-    assert style & 0x08000000, f"Panel can take focus on show (exstyle {style:#x})"
     assert len(image.getcolors(1000000)) > 150, "Blank WebView2 capture"
+    assert painted, "Blank WebView2 interior"
 
 
 def check_table(app):
@@ -172,7 +220,8 @@ def replay(args, monitor):
             hook.callback(0, 0x101 if up else 0x100, c.addressof(event))
 
         def check(bounds):
-            time.sleep(.2)
+            label = "Visible panel" if bounds else "Hidden panel"
+            wait_panel(hook.panel, bounds, label)
             hwnd = overlay.panel.hwnd
             if user.GetForegroundWindow() == hwnd.value:
                 raise RuntimeError("Gear Check took focus")
@@ -180,7 +229,7 @@ def replay(args, monitor):
                 raise RuntimeError("Gear Check exited instead of hiding")
             if bool(user.IsWindowVisible(hwnd)) != bool(bounds):
                 raise RuntimeError(f"Expected panel bounds {bounds}")
-            monitor.check("Visible panel" if bounds else "Hidden panel", hook.panel, bounds)
+            monitor.check(label, hook.panel, bounds)
 
         def toggle():
             key(F9)
@@ -243,4 +292,5 @@ def replay(args, monitor):
 
 
 if __name__ == "__main__":
+    freeze_imports()
     main()
